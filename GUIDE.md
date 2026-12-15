@@ -1,6 +1,6 @@
 # Polyman Complete User Guide
 
-**Version 3.1.0** | A comprehensive guide for creating competitive programming problems using Polyman CLI
+**Workspace edition, version 3.1.0**. Develop individual problems, manage Overleaf problemsets, build local releases, and sync with Polygon.
 
 ---
 
@@ -78,11 +78,15 @@
     - [Setup and Registration](#setup-and-registration)
     - [Listing Problems](#listing-problems)
     - [Pulling Problems](#pulling-problems)
-    - [Quick Note before you read on:](#quick-note-before-you-read-on)
+    - [Pulling a registered collection](#pulling-a-registered-collection)
     - [Pushing Problems](#pushing-problems)
+    - [Bounded parallel push and pull](#bounded-parallel-push-and-pull)
+    - [Comparing With Polygon](#comparing-with-polygon)
     - [Viewing Problem Details](#viewing-problem-details)
     - [Committing Changes](#committing-changes)
     - [Building Packages](#building-packages)
+    - [JSON Output for Remote Commands](#json-output-for-remote-commands)
+    - [Tagged progress and upload caching](#tagged-pushcommit-progress-and-upload-caching)
 
 11. [Chat (AI agent)](#chat-ai-agent)
     - [Quick Start](#quick-start)
@@ -122,6 +126,12 @@
     - [How to debug WA solutions?](#7-how-do-i-debug-why-my-solution-is-getting-wa)
     - [Validator too strict/lenient?](#8-what-if-my-validator-is-too-strictlenient)
 
+15. [Overleaf authoring](#overleaf-authoring-groups-problemsets-and-problems)
+16. [Function, interactive, communication and output-only tasks](#function-interactive-communication-and-output-only-tasks)
+17. [Automated preparation and statement defaults](#automated-preparation-and-statement-defaults)
+18. [Refresh all local release outputs](#refresh-all-local-release-outputs)
+19. [Clear routine logs](#clear-routine-logs)
+
 ---
 
 ## Introduction
@@ -137,6 +147,9 @@ Polyman is a command-line tool designed for competitive programming problem sett
 - **Multiple Languages**: Support for C++, Java, and Python solutions
 - **Standard Checkers**: Built-in testlib checkers for common comparison types
 - **Full Verification**: Complete workflow automation for problem testing
+- **Authoring and releases**: Import Overleaf into ordered groups and problemsets, then build PDFs and optional public ZIPs locally
+- **Task modes**: Judge standard, function, interactive, communication, and output-only submissions
+- **Polygon sync**: Stage and verify exports, then operate on individual problems or registered collections
 
 ### Prerequisites
 
@@ -152,9 +165,38 @@ Polyman is a command-line tool designed for competitive programming problem sett
 
 ### Installation
 
-```bash
-npm install -g polyman-cli
+Build from the workspace's `polyman-source` checkout to get its problemset,
+task-mode, and release commands. From the workspace root, initialize the
+submodule if needed, then install the local CLI.
+
+```sh
+git submodule update --init --recursive
+cd polyman-source
+npm ci
+npm run build
+npm link
+polyman --version
 ```
+
+Rebuild with `npm run build` after updating the source. You can run
+`node dist/cli.js --help` from the checkout without linking. Install XeLaTeX
+and the source project's fonts and packages for local statement PDFs. To use
+existing headers offline, run `polyman download-testlib --from "/path/to/headers"`
+from a problem directory. The directory should contain `testlib.h` and can also
+contain `genlib.h`.
+
+### Typical workspace workflow
+
+```sh
+polyman problemset import "/path/to/overleaf/set" --target "/path/to/local/set" --dry-run --json
+polyman problemset import "/path/to/overleaf/set" --target "/path/to/local/set" --json
+polyman prepare "/path/to/local/set" --verify --json
+polyman problemset output update "/path/to/local/set" --json
+```
+
+Import produces the authoring files and manifests. Provide the configured
+solutions, test inputs, and task-specific grader or checker before verification.
+Register Polygon credentials separately when you need remote commands.
 
 ### Creating Your First Problem
 
@@ -2144,12 +2186,12 @@ polyman remote register <api-key> <api-secret>
 **Example:**
 
 ```bash
-polyman remote register 991d9b535452b525afe5e102dc04ac0ada65044v a5c7c2fc8f4087660edd1139f46c017376af839g
+polyman remote register "YOUR_API_KEY" "YOUR_API_SECRET"
 ```
 
 **What Happens:**
 
-- Credentials are stored locally in your home directory
+- Credentials are stored in `~/.polyman/api_key` and `~/.polyman/secret_key`
 - Used automatically for all future remote commands
 - Never committed to version control
 
@@ -2185,82 +2227,49 @@ Lists only problems owned by the specified user.
 
 ### Pulling Problems
 
-Download an existing problem from Polygon to your local machine.
-
-#### Quick Note before you read on:
-
-Any value spacifed by `<problem-id>` can be resolved normaly if you prodive the relative path to a folder containing a `Config.json` file with a valid problem ID. This way you can avoid looking up the problem ID on Polygon website.
-
-
-#### Basic Pull
-
-```bash
-polyman remote pull <problem-id> <directory>
+```sh
+polyman remote pull 123456 ./my-problem --all --json
+polyman remote pull ./my-problem ./polygon-copy --tests tests,extra --json
 ```
 
-**Example:**
+The source can be a numeric Polygon ID or a directory with a `problemId` in
+`Config.json`. Polyman fetches the available solutions, checker and validator
+self-tests, generators, resources, statements, and metadata, then writes a local
+configuration. It saves resource files beside `Config.json`. The single-problem
+command writes directly to its destination, so use a new directory to review a
+remote copy.
 
-```bash
-polyman remote pull 123456 ./my-problem
+The default single-problem testset is `tests`. Supply a comma-separated list
+with `-t` or `--tests` to select other testsets. Pull retrieves the manual inputs
+and generator script metadata. The legacy component flags still affect whether
+tests and the extra problem-info step run. Source file downloads still include
+all the components above.
+
+### Pulling a registered collection
+
+```sh
+polyman remote pull "/path/to/group" "/path/to/group-polygon" --all --batch-size=3 --json
+polyman remote pull "/path/to/Problemset.json" "/path/to/set-polygon" --all --json
+# From an existing collection, update it in place:
+polyman remote pull . . --all --json
 ```
 
-**What Happens:**
+Use a directory with `Group.json` or `Problemset.json`, or pass the manifest
+itself. The registry supplies each member's `Config.json` and Polygon ID. By
+default each member pulls its configured testset names, falling back to `tests`.
+`--tests tests,extra` overrides the names for every member. The pull implementation
+has no way to discover unlisted testsets.
 
-1. **Step 1:** Reads API credentials
-2. **Step 2:** Initializes Polygon SDK
-3. **Step 3:** Fetches problem information (time/memory limits, I/O files)
-4. **Step 4:** Downloads all problem files:
-   - **Solutions** (all languages)
-   - **Checker** (with self-tests)
-   - **Validator** (with self-tests)
-   - **Generators** (all source files)
-   - **Resource files** (testlib.h and headers the sources include), saved next to `Config.json`
-   - **Statements** (all languages as .tex files)
-   - **Tests** (manual tests only)
-   - **Metadata** (description, tags)
-5. **Step 5:** Creates local directory structure
-6. **Step 6:** Generates `Config.json` with all settings
-7. **Step 7:** Downloads tests for specified testsets. Without `-t`, only the testset named `tests` is downloaded, and the closing summary says so. Polygon's API cannot list a problem's testsets, so any other testset must be named with `-t a,b`.
+Polyman validates the registry before downloading and keeps the manifest order
+and directory names. It installs each successful member from staging, backs up
+replaced files, and keeps local-only files. Failed member downloads, including
+failed requested testsets, leave that member's destination untouched. Other
+members continue. Staged files, backups, and the summary live in the destination's
+`logs/polygon-pull-*/`.
 
-Result: a complete problem directory matching the polyman layout (see [Directory Structure](#directory-structure)).
-
-#### Selective Pull
-
-Pull only specific components:
-
-```bash
-# Pull only solutions and checker
-polyman remote pull 123456 ./my-problem -s -c
-
-# Pull only tests
-polyman remote pull 123456 ./my-problem -t
-
-# Pull specific testsets
-polyman remote pull 123456 ./my-problem -t samples,tests
-
-# Pull everything (default)
-polyman remote pull 123456 ./my-problem --all
-```
-
-**Note on resource files:** Polygon keeps files like `testlib.h` or a shared header under "Resource files". `pull` saves each of them in the problem folder, next to `Config.json`, where `download-testlib` puts `testlib.h` and where `#include "..."` finds them. So a problem that has its own `testlib.h` on Polygon is built locally with the same one. The summary lists them on a "Resource files" line, and with `--json` each one is a `resource` entry in `actions`. A resource file that fails to download fails the pull (see [JSON Output for Remote Commands](#json-output-for-remote-commands)). `polyman download-testlib` does not replace a `testlib.h` that is different from the upstream one, so a pulled `testlib.h` is kept. Delete it first if you want the upstream version.
-
-**Note on testsets:** when `-t` is not given, `pull` downloads only the testset named `tests`. Its summary lists the testsets it downloaded and reminds you that others must be named with `-t a,b`, because Polygon's API cannot list a problem's testsets. For a problem with a second testset (for example `generate`), run `polyman remote pull 123456 ./my-problem -t tests,generate`.
-
-**Available Options:**
-
-| Option | Flag | Description |
-|--------|------|-------------|
-| All | `-a, --all` | Pull all components (default) |
-| Solutions | `-s, --solutions` | Pull solution files |
-| Checker | `-c, --checker` | Pull checker and tests |
-| Validator | `-v, --validator` | Pull validator and tests |
-| Generators | `-g, --generators` | Pull generator files |
-| Statements | `-S, --statements` | Pull problem statements |
-| Tests | `-t, --tests [names]` | Pull tests (optionally specify testsets) |
-| Metadata | `-m, --metadata` | Pull description and tags |
-| Info | `-i, --info` | Pull problem info (limits) |
-
----
+The pull contains Polygon's exported files. Bundled sources and the generated
+configuration may need manual review before reuse in the native authoring
+project. A separate destination is useful for reviewing changes.
 
 ### Pushing Problems
 
@@ -2280,10 +2289,11 @@ inputs and compiles the exact staged C++ solutions, graders, and tools. A whole
 problemset passes this gate before its first upload. Failures stop remote writes;
 no separate test flag is needed.
 
-This uses the existing C++ compiler. Matching MinGW checks run when available;
-`POLYMAN_POLYGON_CXX` optionally selects one. Native-only coverage is reported.
-`--dry-run` remains read-only: it checks upload inputs and compares contents, but
-does not regenerate/compile/run programs or prove a server-side write succeeds.
+Preflight uses the configured native compiler and reports coverage. It can
+also use an available matching MinGW compiler, selected with
+`POLYMAN_POLYGON_CXX` when needed. A dry run reads the prepared export and
+compares it with Polygon. Run the real push to use its automatic verification
+gate.
 
 The testset replacement clears the old script, lists and deletes old manual tests,
 enables points before assigning them (including zero), and uploads the replacement as manual inputs by default.
@@ -2293,45 +2303,26 @@ local inputs for complete generator duplicate checks. Exact-empty checker cases
 remain in the automatic local self-tests with a local-only upload warning; their
 bytes are never changed to fit Polygon's required fields.
 
-#### Basic Push
+#### Push a problem or a problemset
 
-```bash
-polyman remote push <directory>
+```sh
+polyman remote push ./my-problem --all --dry-run --json
+polyman remote push ./my-problem --all --yes --json
+polyman remote push "/path/to/Problemset.json" --all --yes --batch-size=3 --json
 ```
 
-**Example:**
+A problemset source can be its directory or its manifest. Each member has its
+own `Config.json` and remote ID. `--yes` approves creation when an ID is missing.
+Polyman saves a newly assigned ID before uploading the rest of that problem, so
+a retry can continue after a partial failure. For a source or test push, local
+verification for the full set finishes before Polygon writes begin.
 
-```bash
-polyman remote push ./my-problem
-```
+Upload and Polygon revision creation are separate commands. Review the upload
+summary before running `remote commit`. Keep public PDFs, helper files, and ZIPs
+in the local release. Polygon requests for a single problem use their own
+ordered SDK queue.
 
-**What Happens:**
-
-1. **Step 1:** Reads API credentials
-2. **Step 2:** Initializes Polygon SDK
-3. **Step 3:** Reads `Config.json` to get problem ID (`problemId`; if it is missing, push offers to create a new problem)
-4. **Step 4:** Updates problem information (time/memory limits, I/O files)
-5. **Step 5:** Uploads solutions with tags
-6. **Step 6:** Uploads and sets checker
-7. **Step 7:** Uploads and sets validator (with self-tests)
-8. **Step 8:** Uploads generators only when explicitly requested with `--generators`
-9. **Step 9:** Uploads statements (all languages)
-10. **Step 10:** Uploads metadata (description, tags)
-11. **Step 11:** Uploads testsets:
-    - Clears existing tests
-    - Enables groups if configured
-    - Uploads manual tests in parallel
-    - Uploads generation script
-12. **Final:** Displays success message
-
-**Important Notes:**
-
-- Line endings are automatically normalized (Unix → Windows for Polygon)
-- All files are uploaded in parallel for speed
-- Existing tests are cleared before upload
-- Changes are NOT automatically committed
-
-#### Selective Push
+#### Selective push
 
 Push only specific components:
 
@@ -2342,10 +2333,10 @@ polyman remote push ./my-problem -s -c
 # Push only tests
 polyman remote push ./my-problem -t
 
-# Push everything except tests
-polyman remote push ./my-problem -s -c -v -g -S -m -i
+# Push sources, statements and metadata without replacing tests
+polyman remote push ./my-problem -s -c -v -S -m -i
 
-# Push everything (default)
+# Push default components and manual tests
 polyman remote push ./my-problem --all
 ```
 
@@ -2364,11 +2355,17 @@ polyman remote push ./my-problem --all
 | Info | `-i, --info` | Update problem info (limits) |
 | Yes | `-y, --yes` | Create a new Polygon problem without the confirmation prompt |
 | Name | `-n, --name <slug>` | Slug for the new Polygon problem instead of prompting |
-| Dry run | `-d, --dry-run` | Compare with Polygon and report what would change; creates and uploads nothing |
+| Dry run | `-d, --dry-run` | Compare with Polygon without uploading |
+| Batch size | `--batch-size <int>` | Cap simultaneous problem jobs, default 1 |
+| Force | `--force` | Bypass reuse of successful push sections |
+| Materials | `--attachments` | Explicitly request public material upload through the CLI. Keep this flag off for workspace problems |
 
 #### Creating the Polygon problem headlessly
 
-When `Config.json` has no `problemId`, `push` creates the problem on Polygon first. In a terminal it asks for confirmation and, if `Config.json.name` is missing, invalid, or taken, for a slug. Without a terminal on stdin (CI, an AI agent, `< /dev/null`) it never blocks on a prompt: it exits 1 and names the flag to pass.
+When `Config.json` has no `problemId`, a real push needs to create the problem.
+In a terminal it can ask for confirmation and a slug. In headless mode or with
+`--json`, use `--yes` and supply `--name <slug>` for a single problem if its
+configured name is missing or unsuitable.
 
 For coded English titles, new problem names include the compact title, for example
 `C0004 - Broken Numpad` becomes `c0004-brokennumpad` instead of just `c0004`.
@@ -2389,14 +2386,24 @@ A `--name` that does not match `^[a-z0-9]+(-[a-z0-9]+)*$` or already exists on P
 
 - After pushing, you must **commit changes** on Polygon
 - Use selective push to update specific parts without affecting others
-- Always pull before pushing to avoid conflicts
-- If you replace the problem ID with a directory path that Contains `Config.json` that has a valid problem ID, it will be used.
+- Use `remote diff` or `remote push --dry-run` to review remote changes before uploading.
+
+---
+
+### Bounded parallel push and pull
+
+`--batch-size=N` limits the number of simultaneous problem jobs in a collection
+push or pull. It accepts positive safe integers and defaults to `1`. Each free
+slot starts the next member. When an individual job fails, later members still
+run. JSON results remain in manifest order. A problemset push still completes
+the required full-set preflight before the first upload.
 
 ---
 
 ### Comparing With Polygon
 
-A push overwrites: it replaces files, switches the checker, and clears and re-uploads every testset it touches. `remote diff` answers what would change, without changing anything.
+A push can replace selected files and testsets. `remote diff` previews the
+exported content against the current Polygon working copy.
 
 ```bash
 polyman remote diff <directory>
@@ -2431,20 +2438,20 @@ polyman remote diff ./my-problem
 | Statements | One entry per configured language and section |
 | Testsets | The generator script and each declared manual test input |
 
-**What is not:**
+For default manual test uploads, generated inputs are compared after local
+materialization. With `--generators`, generated tests are represented by their
+scripts. The comparison includes export metadata such as interactor settings,
+private resources, and staged limits where available. It does not report every
+scoring change or enumerate unlisted testsets.
 
-- Generated test contents. They are produced by the script and the generator binaries, so the script is compared instead.
-- `sourceType`, time and memory limits, problem tags and the title.
-- Test groups, points and other per-test settings.
-- Testsets that exist only on Polygon: the API has no endpoint that lists a problem's testsets. `remote view` shows them.
-
-`remote diff` reads the local files through the same code a push uploads from, so it cannot disagree with the real thing: a Java solution is compared after the `public class Main` rename, a script after its generator names are rewritten, and every file after line endings are normalized. Local `LF` and Polygon `CRLF` are the same text here. A blank line is not: adding or removing one counts as a change. The one exception is the generator script, because Polygon drops its empty lines when it saves it. An empty local statement section against an empty one on Polygon is `same`.
-
-Nothing is uploaded, nothing is downloaded to disk, and `Config.json` is not touched. It needs the problem to be on Polygon already (`Config.json` has a `problemId`); a problem that was never pushed exits 2 and points at `--dry-run` below. If Polygon cannot read the problem at all (wrong ID, no access, network down), the command exits 4 instead of printing an empty list.
+A problem needs a `problemId` for `remote diff`. Use `remote push --dry-run` to
+preview creation of an unregistered problem. A failed problem lookup is
+reported as an error.
 
 #### Dry run
 
-`remote push --dry-run` is the same comparison inside the command that would do the damage. Use it when the problem may not exist on Polygon yet, or when you are pushing only some components.
+`remote push --dry-run` uses the push selection to build its preview. Use it
+for selective changes or a problem that may need to be created.
 
 ```bash
 polyman remote push ./my-problem --dry-run          # or -d
@@ -2452,7 +2459,9 @@ polyman remote push ./my-problem --dry-run -t       # what a tests-only push wou
 polyman remote push . --dry-run --json > plan.json
 ```
 
-A dry run never creates a problem and never uploads: it stops before the confirmation prompt, before the new problem is made, and before any testset is cleared. When `Config.json` has no `problemId` it exits 0 and warns that a real push would create the problem and upload every component.
+A dry run reads the prepared export and any corresponding remote state.
+When a problem has no `problemId`, the report describes the planned creation.
+Use the actual push preflight to verify source and test changes.
 
 ---
 
@@ -2479,105 +2488,33 @@ polyman remote view 123456
 
 ### Committing Changes
 
-After pushing changes to Polygon, you must commit them to make them permanent.
+Commit pending Polygon changes for a single problem or a registered problemset.
 
-```bash
-polyman remote commit <problem-id> <message>
+```sh
+polyman remote commit 123456 "Update edge cases"
+polyman remote commit ./my-problem "Update edge cases"
+polyman remote commit "/path/to/set" "Finalize the problemset" --json
 ```
 
-**Example:**
-
-```bash
-polyman remote commit 123456 "Updated test cases and fixed validator"
-```
-
-**Using Directory Path:**
-
-```bash
-polyman remote commit ./my-problem "Added edge case tests"
-```
-
-**What Happens:**
-
-1. Reads problem ID from Config.json (if directory path is provided)
-2. Commits all pending changes on Polygon
-3. Creates a new revision with your commit message
-
-**Best Practices:**
-
-- Write descriptive commit messages
-- Commit after each logical set of changes
-- Verify changes work before committing
-- Use semantic commit messages (e.g., "fix:", "feat:", "docs:")
-
----
+Every member needs a positive `problemId` in `Config.json`. The command validates
+the entire registry, then commits each member in order with the supplied message.
+A failure is reported per problem and later members still run. Polyman does not
+retry a commit request automatically.
 
 ### Building Packages
 
-Build a problem package on Polygon for distribution or testing.
-
-```bash
-polyman remote package <problem-id> <type>
-```
-
-**Package Types:**
-
-| Type | Description | Contents |
-|------|-------------|----------|
-| `standard` | Standard package | Windows executables, scripts for both platforms, NO generated tests |
-| `linux` | Linux package | Generated tests, NO compiled binaries |
-| `windows` | Windows package | Generated tests, Windows compiled binaries |
-| `full` | Full package | All three types above |
-
-Every build is verified (Polygon runs all solutions on all tests). `linux` and `windows` build a full package on Polygon, because Polygon only builds those packages as part of a full one; `standard` does not.
-
-**Examples:**
-
-```bash
-# Build standard package
+```sh
 polyman remote package 123456 standard
-
-# Build Linux package with tests
-polyman remote package 123456 linux
-
-# Build full package (all types)
-polyman remote package 123456 full
-
-# Using directory path
-polyman remote package ./my-problem standard
+polyman remote package "/path/to/Problemset.json" full --json
 ```
 
-**What Happens:**
-
-1. **Step 1:** Reads API credentials
-2. **Step 2:** Initializes Polygon SDK
-3. **Step 3:** Gets problem ID
-4. **Step 4:** Validates package type
-5. **Step 5:** Triggers package build and polls for completion:
-   - Gets current package count
-   - Submits build request
-   - Polls every 30 seconds
-   - Detects when package is created
-   - Waits for package to finish building (READY or FAILED)
-   - Maximum wait time: 15 minutes (30 polls)
-6. **Step 6:** Displays package information
-
-**Important Notes:**
-
-- Package building is **asynchronous** - it may take several minutes
-- The command automatically waits and polls for completion
-- Progress updates are shown on every 30-second poll
-- The command does not download the package yet. Download it from the Polygon web interface once the build is READY
-- Use `standard` type for most purposes
-- Use `linux` or `full` when you need test files included
-
-**Typical Build Times:**
-
-- Simple problems: 1-3 minutes
-- Complex problems with many tests: 5-10 minutes
-- Full packages: 10-15 minutes
-
----
+Choose `standard`, `linux`, `windows`, or `full`. Every requested build enables
+Polygon verification. The last three choices request a full build from Polygon.
+Polyman polls once a minute for up to 30 polls and reports the result as
+`READY` or a failure. For a problemset it starts builds concurrently and reports
+each result, including available package IDs, in manifest order. Download ready
+packages from Polygon. Building a package is separate from uploading files and
+committing revisions.
 
 ### JSON Output for Remote Commands
 
@@ -2616,13 +2553,13 @@ Shape:
 - With `--json`, `push` never prompts. To create a new problem, pass `--yes` (and `--name <slug>` if needed), or it exits 2.
 - `pull` lists the files it saved and each testset it tried.
 - `warnings` lists what did not fail the command but needs a look. For `pull`, it has one line for each placeholder put in `Config.json` instead of a file: the `acc.cpp` main solution (no solution downloaded), the standard `ncmp` checker, the `val.cpp` validator (none on Polygon, or the download failed) and an empty generator list with no resource files (the file list could not be fetched). Placeholders alone keep `ok: true` and exit 0.
-- A file that `pull` could not download fails it, like a failed upload fails `push`. The pull still writes every other file and `Config.json`, then ends with `ok: false` and exit 4. Each such file is an `ok: false` `download` entry in `actions`, and one line in `errors` with the reason:
+- A file that `pull` could not download fails it, like a failed upload fails `push`. A single-problem pull still writes every other file and `Config.json`, then ends with `ok: false` and exit 4. A collection pull leaves failed members in staging. Each such file is an `ok: false` `download` entry in `actions`, and one line in `errors` with the reason:
   - a solution, a generator, a statement language, or all statements. `Config.json` does not list it;
   - a resource file (for example `testlib.h`). It is not written to the problem folder;
   - checker or validator tests. `Config.json` then has no `testsFilePath` for it, so its self-tests are skipped instead of pointing at a missing file;
   - the description or the tags. `Config.json` then has no `description` (or `tags`) key, not an empty value, so a later `remote push` leaves the one on Polygon as it is.
 
-  The human output lists the same files under "PULL COMPLETED WITH ERRORS" and repeats the warnings at the end. A testset Polygon refused is an `ok: false` entry in `actions`, and a refused problem fetch fails the pull.
+  The human output lists the same files under "PULL COMPLETED WITH ERRORS" and repeats the warnings at the end. A refused testset is an `ok: false` entry in `actions` and fails that member in a collection pull.
 
 `remote diff --json`, and `remote push --dry-run --json`, report the comparison instead of the uploads. Every component that was checked gets one entry, `same` ones included, so an absent component means it was not compared:
 
@@ -2654,11 +2591,17 @@ Shape:
 
 ---
 
+For a registered collection the top-level report carries `scope`, the ordered
+`problems` array, and `summary.total`, `summary.succeeded`, and `summary.failed`.
+`scope` is `group` for a group pull and `problemset` for a set. Pull entries
+can include `downloadPath` and `backupPath`. Package entries can include
+`packageId` and `packageState`. The process exits nonzero when a batch fails.
+
 ### Complete Workflow Example
 
 ```bash
 # One-time setup
-polyman remote register <your-api-key> <your-api-secret>
+polyman remote register "YOUR_API_KEY" "YOUR_API_SECRET"
 polyman remote list
 
 # Pull, edit, verify, push, commit
@@ -3137,15 +3080,16 @@ polyman verify
 
 - Compiled binaries
 - Generated test files
-- testlib.h (download on setup)
+- Local toolchain copies of testlib.h (set up separately)
 - solutions-outputs/
 
 **Recommended `.gitignore`:**
 
 ```
 # Compiled files
+build/
 *.exe
-*.out
+*.o
 *.class
 __pycache__/
 
@@ -3155,13 +3099,21 @@ testsets/*/test*.txt
 # Solution outputs
 solutions-outputs/
 
-# Compilation cache
+# Local artifacts
 .polyman/
+logs/
+output/
 
 # System files
 .DS_Store
 Thumbs.db
 ```
+
+---
+
+Retain manual `.in` and `.out` files. Use the workspace
+[Git contribution conventions](../CONTRIBUTING.md) for branch names and commit
+subjects.
 
 ---
 
@@ -3507,34 +3459,11 @@ Only write a custom checker if:
 
 ### 4. What's the difference between interactive and regular problems?
 
-**Answer:**
-
-**Regular Problem:**
-
-- Solution reads all input at start
-- Produces output once
-- Uses `stdin`/`stdout`
-
-**Interactive Problem:**
-
-- Solution communicates back-and-forth with interactor
-- Multiple read/write cycles
-- Uses flush after each output
-- Set `"interactive": true` in Config.json
-- Requires custom interactor program
-
-**Example interactive I/O:**
-
-```cpp
-// Solution
-cout << "query 5" << endl;  // Must flush
-int response;
-cin >> response;
-```
-
-**Note:** Polyman currently has limited interactive support. Use regular problems unless necessary.
-
----
+Standard submissions read input and write output. Interactive submissions
+exchange messages with an interactor while running, and both sides flush after
+sending a message. Use `taskType: "interactive"` and configure the interactor.
+For a function-style interactive API, add the grader that links the contestant
+functions and forwards their messages. See [task modes](#function-interactive-communication-and-output-only-tasks).
 
 ### 5. How do I handle floating-point problems?
 
@@ -3663,36 +3592,22 @@ Accepted invalid input: -5 when range is [1, 100]
 
 ### 9. How do I set up continuous integration for my problems?
 
-**GitHub Actions example:**
+Use a Linux runner with Node 22.12 or newer and your C++ compiler. Give the
+runner read access to the private Polyman repository if it checks out the
+workspace submodule. Build the checked-out source, then run the local verifier
+from the target problem directory.
 
-```yaml
-# .github/workflows/verify.yml
-name: Verify Problem
-
-on: [push, pull_request]
-
-jobs:
-  verify:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-
-      - name: Install Polyman
-        run: npm install -g polyman-cli
-
-      - name: Download testlib
-        run: polyman download-testlib
-
-      - name: Full Verification
-        run: polyman verify
+```sh
+git submodule update --init --recursive
+(cd polyman-source && npm ci && npm run build)
+workspace_root=$(pwd)
+cd "/path/to/problem"
+node "$workspace_root/polyman-source/dist/cli.js" download-testlib
+node "$workspace_root/polyman-source/dist/cli.js" verify --json
 ```
 
-This automatically tests your problem on every commit.
+For a registered collection, the local verification command is
+`polyman prepare "/path/to/set" --verify --json`.
 
 ---
 
@@ -3704,7 +3619,10 @@ This automatically tests your problem on every commit.
 polyman remote push ./my-problem
 ```
 
-It uploads solutions, checker, validator, generators, statements, tests, metadata and limits. Use the per-component flags (for example `-s -c` for solutions and checker only) to push part of the problem. If `Config.json` has no `problemId`, it creates the Polygon problem first. See [Push to Polygon](#basic-push) for details.
+By default, push uploads configured judge sources, statements, manual test
+inputs, metadata, and limits. Use `-s -c` to update only solutions and checker.
+Generator uploads require `--generators`. When a remote ID is missing, the
+push can create the Polygon problem and save the ID. See [Pushing Problems](#pushing-problems).
 
 If you prefer to do it by hand, create the problem on Polygon and upload the validator, checker, generators, solutions and tests through the Polygon web interface.
 
@@ -3866,11 +3784,11 @@ and project-relative resource directory aliases are inferred; explicit
 `Path=\StyleResourcePath` and image references using that macro therefore use
 the portable resource snapshot. No arbitrary TeX macro expansion is performed.
 
-The current five-argument `\contestheader` is supported and uses the collection
-problem ID for gathered PDF filenames. A sixth filename argument works only
-with a stylesheet that accepts it. The importer does not change the package's
-header signature. Printed parentheses around time/memory do not change the
-six `problem` arguments or their numeric units.
+The five-argument `\contestheader` is supported. Release naming takes the
+coded English title from the sixth `problem` argument. Legacy contest-only
+sources can use a sixth `\contestheader` argument when their stylesheet accepts
+one. Printed parentheses around time or memory do not change the units parsed
+from the `problem` arguments.
 
 `\textsbf` and `\tcode` are understood as metadata formatting wrappers. The full
 source retains `codeblock`, `dycodeblock`, `cppblock`, `scoretable`, `limitable`,
@@ -3912,17 +3830,17 @@ my-group/
       Config.json
       Latex.json
       statements/thai/
-        legend.tex
-        input-format.tex
-        output-format.tex
         source/
           D104.tex
           images...
           latex/thai/style.sty
           latex/thai/fonts...
-      manual/tests/sample-1.in
-      solutions/ generators/ validator/ checker/ build/
+      solutions/ generators/ validator/ checker/
 ```
+
+For `--statement-content` imports, extracted sections appear under
+`statements/thai/` and sample inputs under `manual/tests/`. The PDF build
+creates the problem's `build/` directory.
 
 `Group.json` and `Problemset.json` have `version: 1`, a `kind`, display `name`,
 and ordered `entries: [{id, name, path}]`. Entry paths are relative to the
@@ -3941,8 +3859,9 @@ on limits, and known section markers (`InputFile`, `OutputFile`, `Scoring`,
 `Interaction`, `Note`, `Tutorial`, plus English input/output/example variants).
 Input/output statement sections are optional. Function and interactive-style
 statements can contain only a legend, interaction/grader instructions and
-samples. Set a problem override `interactive: true` explicitly when needed; an
-`Interaction` section alone does not determine the task mode. This covers
+samples. Choose the problem's `taskType` in the import configuration. For interactive
+tasks use `taskType: "interactive"` and `interactive: true`. An `Interaction`
+section does not set the mode. This covers
 LaTeX import/rendering; grader-linked builds and interactive judging remain
 separate features. Constraints remain with the legend. Complete original
 documents and assets remain available for rendering even where section extraction is limited.
@@ -3952,8 +3871,8 @@ are grouped under interaction instructions; their subheadings are retained.
 `\Source` is retained under notes. This separates current style sections
 without adding unsupported Polygon statement fields.
 
-Literal `\exmp{input}{output}` samples import **only their inputs**; `\\` becomes
-a newline. Answers stay in the full LaTeX source for rendering but do not
+With `--statement-content`, literal `\exmp{input}{output}` samples import
+only their inputs. TeX line breaks become newlines. Answers stay in the full LaTeX source for rendering but do not
 produce `.out` files or `manualTests[].output` references. An empty or
 whitespace-only input produces a zero-byte `.in` file. Unsupported input
 markup is reported for manual configuration. Literal `\exmpfile{input}{output}`
@@ -4081,27 +4000,12 @@ problemsets include this setting. A source import configuration can also set
 manifest's `pdfOutput` are preserved by `--update`; other managed manifest
 fields retain their normal edit protection.
 
-Collected filenames come from the sixth and final braced argument of the
-statement's top-level `\contestheader`. For example:
+Collected PDF names use the full coded English title from the sixth
+`\begin{problem}` argument. The release filename removes whitespace, so
+`D101 - Yorushika` produces `output/pdfs/D101-Yorushika.pdf`. Legacy contest-only sources can use the sixth
+`\contestheader` argument, with the problem ID as the final fallback. Each problem retains its own PDF
+and compilation log.
 
-```latex
-\contestheader
-{}
-{KMUTNB - POSN1}
-{}
-{D101-Yorushika}
-{Thai (THA)}
-{D101 - Yorushika}
-```
-
-This produces `output/pdfs/D101 - Yorushika.pdf`. The visible title and
-header code are independent of this filename. An existing `.pdf` suffix is
-not duplicated. Missing/legacy five-argument headers fall back to the problem
-ID; explicit empty names, unsafe path characters and duplicate filenames
-within a problemset fail clearly. A style package must accept the extra
-argument. The supplied Package-TH style accepts an optional sixth argument
-without printing it, preserving compatibility with five-argument statements.
-Each problem still retains its own PDF and log.
 Collection happens after the batch finishes. Failed problems are listed as
 skipped, their old unchanged generated copies are removed, and the command
 returns nonzero. A collection failure also makes the command fail, even if all
@@ -4289,7 +4193,8 @@ uses the existing single-problem exporter and the selected component flags.
 problems are still attempted. The final exit code is nonzero if any problem
 failed. New remote IDs stay in the child `Config.json`, including IDs saved before
 a later component failed, so rerunning the same command updates those problems.
-No commit or package build is performed automatically.
+Use [bounded parallelism](#bounded-parallel-push-and-pull) to run several problem
+jobs at once. Commit revisions and build packages separately.
 
 Commit all members after reviewing the upload summary:
 
@@ -4324,8 +4229,8 @@ polyman remote push . --all --yes
 
 Polyman prepares a temporary export before making remote changes. Function tasks
 use native C++ compile-time `SOLUTION` resources for graders and headers.
-Local quoted headers are bundled into uploaded source tools, so paths do not
-depend on your machine. Interactive tasks upload their manager and a transcript
+Polyman bundles local quoted headers for uploaded sources where required and
+preserves `#include "testlib.h"` for Polygon's compiler. Interactive tasks upload their manager and a transcript
 checker; local `quitp` fractions are converted to Polygon checker percentages.
 Private manual jury hints are packed into export-only inputs and restored by the
 manager/checker adapters. Original inputs and configuration paths are preserved.
@@ -4334,6 +4239,14 @@ Two-phase communication uses Polygon's `runTwice`, an interactive first run,
 and a phase-aware linked grader. The manager owns the phase prefix and relays
 only Alice's message to Bob's new process. Other phase counts and communication
 tasks with a separate custom interactor are rejected before creating a problem.
+
+For the workspace's judge code, implement the private password in the grader
+and its receiving checker or interactor. Authenticate once before reading
+ordinary function input, and authenticate each interactive or communication
+message. Forward contestant return values to the checker or interactor for
+judging without grader assertions. Public sample graders use a separate,
+readable implementation and omit the password. The editable examples are in
+the workspace's [grader templates](../docs/templates/README.md).
 
 For output-only tasks, answer directories and ZIPs become private C++ replay
 models for Polygon's normal answer-generation pipeline. Explicit manual inputs
@@ -4351,8 +4264,8 @@ local groups also use native `COMPLETE_GROUP`; their original local scoring
 configuration is retained. Source snapshots, managers and models remain private;
 only explicitly selected materials are published.
 
-`remote diff` and `remote push --dry-run` compare the same transformed sources,
-grader resources, manager, task-mode flags and materials. Export requires C++
+Comparison uses transformed sources, grader resources, interactor data, task-mode
+flags, and any material explicitly included in the plan. Export requires C++
 linked solutions, an external manager for interactive tasks, and manual inputs
 for output-only or private-jury-hint tasks. A local validator for enveloped inputs
 must be adapted separately; Polyman refuses it instead of uploading an invalid
@@ -4408,8 +4321,8 @@ then `remote commit <set> "Switch statements to Thai"`.
 
 Public attachments are never published by default, including with `remote push --all`.
 Only an explicit `--attachments` request uploads public files/materials. Private
-compile resources such as grader sources and standalone testlib remain required
-and are separate from downloadable contestant attachments. Local problemset builds
+compile resources such as grader sources are separate from downloadable contestant
+attachments. Polygon tools use its provided `testlib.h` support. Local problemset builds
 create per-problem ZIPs in `output/attachements/`; these archives are not uploaded implicitly.
 
 
@@ -4511,34 +4424,12 @@ Polyman uploads; it is not a full remote-content comparison. `--force` does not
 publish attachments/generators without their explicit flags.
 
 
-### Pulling a registered collection
+## Clear routine logs
 
-`polyman remote pull <source> <destination> --all --json` accepts an existing
-problemset/group directory or its `Problemset.json`/`Group.json`, in addition to
-a single Polygon ID/problem directory. Collection members use their Config.json
-Polygon IDs. Literal folder names and manifest order are preserved. Source
-validation completes before downloads, failed members do not stop later ones,
-and each successful problem is installed from staging with backups of replaced
-files. Existing local-only files remain. Use the same source/destination for an
-explicit in-place update, or a separate destination to inspect exported sources.
-
-Progress is tagged `[PULL]` and sent to stderr under `--json`; stdout is one
-aggregate report. Staging, backups and `summary.json` are kept under destination
-`logs/polygon-pull-*`. Configured testset names are pulled by default, falling
-back to `tests`; `--tests a,b` overrides them. A failed testset fails that member.
-Polygon cannot enumerate unknown testset names or reconstruct original native
-adapters/Overleaf authoring files from exported code. Review downloaded Config.json
-before adopting it into an authoring tree. Pull is read-only on Polygon.
-
-
-### Bounded parallel push and pull
-
-Add `--batch-size=3` to `remote push <problemset>` or
-`remote pull <problemset-or-group> <destination>` for at most three simultaneous
-problems. Default 1; require a positive safe integer. Free slots start the next
-problem immediately, while results remain in manifest order. Child reports,
-credentials and SDK queues are isolated. Push still preflights the whole set
-before the first upload. This does not authorize uploads or public materials.
+```sh
+polyman clearlog "/path/to/group" --dry-run --json
+polyman clearlog "/path/to/group" --json
+```
 
 `polyman clearlog [target] --json` clears routine logs under a registered group,
 problemset or problem (default current directory), or an explicit logs directory.
