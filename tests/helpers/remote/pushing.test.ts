@@ -50,9 +50,15 @@ type MockedSdk = {
   saveCheckerTest: Mock;
   saveValidatorTest: Mock;
   saveStatement: Mock;
+  getStatements: Mock;
+  deleteStatement: Mock;
   saveGeneralDescription: Mock;
   saveTags: Mock;
   saveScript: Mock;
+  clearScript: Mock;
+  getTests: Mock;
+  deleteTests: Mock;
+  enablePoints: Mock;
   saveTest: Mock;
   setTestGroup: Mock;
   enableGroups: Mock;
@@ -73,9 +79,17 @@ function buildSdk(): { sdk: PolygonSDK; mocks: MockedSdk } {
     saveCheckerTest: vi.fn().mockResolvedValue(undefined),
     saveValidatorTest: vi.fn().mockResolvedValue(undefined),
     saveStatement: vi.fn().mockResolvedValue(undefined),
+    getStatements: vi
+      .fn()
+      .mockResolvedValue({ english: { name: 'Old English' } }),
+    deleteStatement: vi.fn().mockResolvedValue(undefined),
     saveGeneralDescription: vi.fn().mockResolvedValue(undefined),
     saveTags: vi.fn().mockResolvedValue(undefined),
     saveScript: vi.fn().mockResolvedValue(undefined),
+    clearScript: vi.fn().mockResolvedValue(undefined),
+    getTests: vi.fn().mockResolvedValue([]),
+    deleteTests: vi.fn().mockResolvedValue(undefined),
+    enablePoints: vi.fn().mockResolvedValue(undefined),
     saveTest: vi.fn().mockResolvedValue(undefined),
     setTestGroup: vi.fn().mockResolvedValue(undefined),
     enableGroups: vi.fn().mockResolvedValue(undefined),
@@ -706,14 +720,9 @@ describe('pushing.ts', () => {
       expect(failures).toEqual(['testset tests clear: c']);
     });
 
-    it('should record a failed testset clear when saveScript rejects', async () => {
+    it('should record a failed testset clear when clearScript rejects', async () => {
       const { sdk, mocks } = buildSdk();
-      mocks.saveScript.mockImplementation(
-        (_id: number, _n: string, script: string) =>
-          script === ' '
-            ? Promise.reject(new Error('c'))
-            : Promise.resolve(undefined)
-      );
+      mocks.clearScript.mockRejectedValue(new Error('c'));
       const failures: string[] = [];
       const cfg = asConfig({
         generators: [{ name: 'gen', source: './gen.cpp' }],
@@ -1240,21 +1249,23 @@ describe('pushing.ts', () => {
       );
     });
 
-    it('should upload a checker test with an empty output', async () => {
+    it('keeps exact-empty checker cases local with an explicit warning', async () => {
       const { sdk, mocks } = buildSdk();
       const cfg = checkerCfgWithTests([
-        { input: 'i', output: '', answer: 'a', expectedVerdict: 'WA' },
+        {
+          input: 'i',
+          output: '',
+          answer: 'a',
+          expectedVerdict: 'WRONG_ANSWER',
+        },
       ]);
-
-      await pushing.uploadChecker(sdk, 1, 'dir', cfg);
-
-      expect(mocks.saveCheckerTest).toHaveBeenCalledWith(
-        1,
-        1,
-        'i',
-        '',
-        'a',
-        'WA'
+      const failures: string[] = [];
+      await pushing.uploadChecker(sdk, 1, 'dir', cfg, failures);
+      expect(mocks.saveCheckerTest).not.toHaveBeenCalled();
+      expect(failures).toEqual([]);
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      expect(fmt.warning).toHaveBeenCalledWith(
+        expect.stringMatching(/local.only.*output/i)
       );
     });
 
@@ -1646,6 +1657,87 @@ describe('pushing.ts', () => {
   });
 
   describe('uploadStatements', () => {
+    it('uploads Thai before deleting an explicitly removed English statement', async () => {
+      const { sdk, mocks } = buildSdk();
+      const config = asConfig({
+        removeEnglishStatement: true,
+        statements: { thai: { name: 'C0002 - AxB', encoding: 'UTF-8' } },
+      });
+      expect(await pushing.uploadStatements(sdk, 1, 'dir', config)).toBe(1);
+      expect(mocks.saveStatement).toHaveBeenCalledWith(1, 'thai', {
+        name: 'C0002 - AxB',
+        encoding: 'UTF-8',
+      });
+      expect(mocks.deleteStatement).toHaveBeenCalledWith(1, 'english');
+      expect(mocks.deleteStatement.mock.invocationCallOrder[0]).toBeGreaterThan(
+        mocks.saveStatement.mock.invocationCallOrder[0]
+      );
+    });
+    it('keeps English if Thai failed and skips missing English on repeat pushes', async () => {
+      const { sdk, mocks } = buildSdk();
+      const config = asConfig({
+        removeEnglishStatement: true,
+        statements: { thai: { name: 'C0002 - AxB', encoding: 'UTF-8' } },
+      });
+      mocks.saveStatement.mockRejectedValueOnce(new Error('Thai rejected'));
+      const failures: string[] = [];
+      await pushing.uploadStatements(sdk, 1, 'dir', config, failures);
+      expect(failures).toHaveLength(1);
+      expect(mocks.deleteStatement).not.toHaveBeenCalled();
+      mocks.getStatements.mockResolvedValue({ thai: { name: 'C0002 - AxB' } });
+      await pushing.uploadStatements(sdk, 1, 'dir', config);
+      expect(mocks.deleteStatement).not.toHaveBeenCalled();
+    });
+    it('reports a failed English deletion and keeps unrelated language entries', async () => {
+      const { sdk, mocks } = buildSdk();
+      mocks.getStatements.mockResolvedValue({
+        english: { name: 'Old' },
+        russian: { name: 'Other' },
+      });
+      mocks.deleteStatement.mockRejectedValue(new Error('delete denied'));
+      const failures: string[] = [];
+      await pushing.uploadStatements(
+        sdk,
+        1,
+        'dir',
+        asConfig({
+          removeEnglishStatement: true,
+          statements: { thai: { name: 'Thai', encoding: 'UTF-8' } },
+        }),
+        failures
+      );
+      expect(failures).toHaveLength(1);
+      expect(failures[0]).toContain('delete denied');
+      expect(mocks.deleteStatement).toHaveBeenCalledExactlyOnceWith(
+        1,
+        'english'
+      );
+    });
+    it('does not remove English without an explicit removal flag', async () => {
+      const { sdk, mocks } = buildSdk();
+      await pushing.uploadStatements(
+        sdk,
+        1,
+        'dir',
+        asConfig({ statements: { thai: { name: 'Thai', encoding: 'UTF-8' } } })
+      );
+      expect(mocks.deleteStatement).not.toHaveBeenCalled();
+    });
+    it('rejects conflicting English-removal settings before writes', async () => {
+      const { sdk, mocks } = buildSdk();
+      await expect(
+        pushing.uploadStatements(
+          sdk,
+          1,
+          'dir',
+          asConfig({
+            removeEnglishStatement: true,
+            statements: { english: { name: 'English', encoding: 'UTF-8' } },
+          })
+        )
+      ).rejects.toThrow(/Thai|thai/);
+      expect(mocks.saveStatement).not.toHaveBeenCalled();
+    });
     it('should return 0 when no statements', async () => {
       const { sdk } = buildSdk();
       const result = await pushing.uploadStatements(
@@ -1901,7 +1993,8 @@ describe('pushing.ts', () => {
       });
       const result = await pushing.uploadTestsets(sdk, 1, 'dir', cfg);
       expect(result).toEqual({ testsCount: 0, manualsCount: 0 });
-      expect(mocks.saveScript).toHaveBeenCalledWith(1, 'tests', ' ');
+      expect(mocks.clearScript).toHaveBeenCalledWith(1, 'tests');
+      expect(mocks.saveScript).not.toHaveBeenCalled();
     });
 
     it('should upload manual tests and generator script', async () => {
@@ -2014,12 +2107,12 @@ describe('pushing.ts', () => {
       expect(mocks.saveTest).not.toHaveBeenCalled();
     });
 
-    it('should swallow saveScript failure', async () => {
+    it('records no generated tests when saveScript fails', async () => {
       const { sdk, mocks } = buildSdk();
       let scriptCalls = 0;
       mocks.saveScript.mockImplementation(() => {
         scriptCalls++;
-        if (scriptCalls === 2) return Promise.reject(new Error('script fail'));
+        if (scriptCalls === 1) return Promise.reject(new Error('script fail'));
         return Promise.resolve(undefined);
       });
       const cfg = asConfig({
@@ -2032,7 +2125,61 @@ describe('pushing.ts', () => {
         ],
       });
       const result = await pushing.uploadTestsets(sdk, 1, 'dir', cfg);
-      expect(result.testsCount).toBe(1);
+      expect(result.testsCount).toBe(0);
+    });
+
+    it('skips generated group assignments when the script was rejected', async () => {
+      const { sdk, mocks } = buildSdk();
+      mocks.saveScript.mockRejectedValue(new Error('script rejected'));
+      const failures: string[] = [];
+      const result = await pushing.uploadTestsets(
+        sdk,
+        1,
+        'dir',
+        asConfig({
+          generators: [{ name: 'gen', source: './gen.cpp' }],
+          testsets: [
+            {
+              name: 'tests',
+              generatorScript: { script: '<#-- @group 1 -->\ngen 1 > 5' },
+            },
+          ],
+        }),
+        failures
+      );
+      expect(mocks.setTestGroup).not.toHaveBeenCalled();
+      expect(result.testsCount).toBe(0);
+      expect(failures).toHaveLength(1);
+    });
+
+    it('uploads manual tests sequentially without overlapping mutations', async () => {
+      const { sdk, mocks } = buildSdk();
+      let active = 0;
+      let peak = 0;
+      mocks.saveTest.mockImplementation(async () => {
+        active++;
+        peak = Math.max(peak, active);
+        await Promise.resolve();
+        active--;
+      });
+      await pushing.uploadTestsets(
+        sdk,
+        1,
+        'dir',
+        asConfig({
+          testsets: [
+            {
+              name: 'tests',
+              manualTests: [
+                { index: 1, input: './manual/a.in' },
+                { index: 2, input: './manual/b.in' },
+              ],
+            },
+          ],
+        })
+      );
+      expect(mocks.saveTest).toHaveBeenCalledTimes(2);
+      expect(peak).toBe(1);
     });
 
     it('should assign groups to generated tests via setTestGroup, not saveTest', async () => {
@@ -2074,11 +2221,9 @@ describe('pushing.ts', () => {
       });
       const result = await pushing.uploadTestsets(sdk, 1, 'dir', cfg);
       expect(result.testsCount).toBe(2);
-      // Second saveScript call: the first one clears the testset.
-      const pushed = mocks.saveScript.mock.calls[1][2] as string;
-      expect(pushed).toBe(
-        '<#-- Header -->\n<#-- @group main -->\ngen 10 > $\ngen 100 > $'
-      );
+      // Clearing uses clearScript; saveScript receives only the real script.
+      const pushed = mocks.saveScript.mock.calls[0][2] as string;
+      expect(pushed).toBe('\n\ngen 10 > $\ngen 100 > $');
     });
 
     it('should swallow setTestGroup failure for grouped generator tests', async () => {

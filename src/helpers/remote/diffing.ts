@@ -26,6 +26,9 @@ import {
 } from '../../types';
 import type { PolygonSDK } from '../../polygon';
 import { PolymanError } from '../../errors';
+import { taskType } from '../task-config';
+import { preparePolygonExport } from './task-export';
+import type { PolygonExport } from './task-export';
 import {
   readGeneratorPayload,
   readManualTestPayload,
@@ -422,7 +425,16 @@ async function diffStatements(
   }
 
   const localPayloads = readStatementPayloads(problemDir, config);
-  const localLangs = new Set(localPayloads.map(payload => payload.lang));
+  const localLangs = new Set(Object.keys(config.statements ?? {}));
+  for (const [lang, statement] of Object.entries(config.statements ?? {})) {
+    components.push({
+      component: 'statement',
+      name: `${lang}/name`,
+      status: remote[lang]
+        ? statusOf(statement.name || config.name, remote[lang].name ?? '')
+        : 'local-only',
+    });
+  }
   const emptyOnRemote = (lang: string, section: string): boolean => {
     const statement = remote[lang] as unknown as
       Record<string, string | undefined> | undefined;
@@ -461,6 +473,10 @@ async function diffStatements(
 
   for (const lang of Object.keys(remote)) {
     if (localLangs.has(lang)) continue;
+    if (lang === 'english' && config.removeEnglishStatement)
+      warnings.push(
+        'English statement will be removed after the Thai statement is uploaded'
+      );
     components.push({
       component: 'statement',
       name: lang,
@@ -501,10 +517,8 @@ async function diffTestset(
     () => sdk.getScript(problemId, testset.name)
   );
   if (remoteScript !== undefined) {
-    // A testset Polygon does not know answers with an empty script, and
-    // `clearTestset` writes a single space, so both count as absent. A
-    // testset with only manual tests has no local script either; a push
-    // then saves an empty script, which replaces the one on Polygon.
+    // Manual-only testsets have no generation script. Push uses clearScript
+    // to remove any remote script rather than sending an empty source.
     const absentOnRemote = remoteScript.trim().length === 0;
     const absentLocally = script.trim().length === 0;
     let status: DiffStatus;
@@ -556,8 +570,23 @@ export async function diffProblem(
   sdk: PolygonSDK,
   problemId: number,
   problemDir: string,
-  config: ConfigFile
+  config: ConfigFile,
+  taskExport?: PolygonExport
 ): Promise<ProblemDiff> {
+  if (!taskExport && taskType(config) !== 'standard') {
+    const plan = preparePolygonExport(problemDir, config);
+    try {
+      return await diffProblem(
+        sdk,
+        problemId,
+        plan.directory,
+        plan.config,
+        plan
+      );
+    } finally {
+      plan.dispose();
+    }
+  }
   const components: DiffComponent[] = [];
   const warnings: string[] = [];
 
@@ -565,7 +594,16 @@ export async function diffProblem(
   // no access, network down), every other read would fail too, and an empty
   // list would look like "nothing to push". That is a Polygon failure.
   try {
-    await sdk.getProblemInfo(problemId);
+    const info = await sdk.getProblemInfo(problemId);
+    if (taskExport)
+      for (const [name, value] of Object.entries(taskExport.info)) {
+        const remote = (info as unknown as Record<string, unknown>)[name];
+        components.push({
+          component: 'info',
+          name,
+          status: remote === value ? 'same' : 'changed',
+        });
+      }
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     throw new PolymanError(
@@ -605,6 +643,81 @@ export async function diffProblem(
       components,
       warnings
     );
+  }
+
+  if (taskExport) {
+    const files = await sdk.getFiles(problemId);
+    for (const resource of taskExport.resources) {
+      const type = resource.type;
+      const remote = (
+        type === 'resource' ? files.resourceFiles : files.auxFiles
+      ).find(f => f.name === resource.filename);
+      let status: DiffStatus = 'local-only';
+      if (remote) {
+        const text = await fetchRemote(
+          warnings,
+          `${type} ${resource.filename}`,
+          () => sdk.viewFile(problemId, type, resource.filename)
+        );
+        if (text === undefined) continue;
+        status = statusOf(resource.content, text);
+        if (resource.solution) {
+          const p = remote.resourceAdvancedProperties;
+          if (
+            !p ||
+            p.forTypes !== 'cpp.*' ||
+            !p.stages.includes('COMPILE') ||
+            !p.assets.includes('SOLUTION')
+          )
+            status = 'changed';
+        } else if (type === 'resource' && remote.resourceAdvancedProperties) {
+          // Shared tool headers must not retain old SOLUTION-only filters.
+          status = 'changed';
+        }
+      }
+      components.push({ component: type, name: resource.filename, status });
+    }
+    if (config.interactor) {
+      const payload = readSourcePayload(
+        problemDir,
+        config.interactor.source,
+        'Interactor'
+      );
+      const remote = await sdk.getInteractor(problemId);
+      let status: DiffStatus = 'local-only';
+      if (remote) {
+        const text = await fetchRemote(warnings, 'interactor', () =>
+          sdk.viewFile(problemId, 'source', remote)
+        );
+        if (text !== undefined)
+          status =
+            payload.filename === remote
+              ? statusOf(payload.content, text)
+              : 'changed';
+      }
+      components.push({
+        component: 'interactor',
+        name: payload.filename,
+        status,
+      });
+    }
+    const materials = taskExport.materials.length
+      ? await sdk.getMaterials(problemId)
+      : [];
+    for (const material of taskExport.materials) {
+      const remote = materials.find(m => m.name === material.name);
+      components.push({
+        component: 'material',
+        name: material.name,
+        status: !remote
+          ? 'local-only'
+          : remote.publishStrategy === material.publishStrategy &&
+              JSON.stringify(remote.items) === JSON.stringify(material.items)
+            ? 'same'
+            : 'changed',
+      });
+    }
+    warnings.push(...taskExport.warnings);
   }
 
   return { components, warnings };

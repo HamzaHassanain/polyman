@@ -55,6 +55,45 @@ describe('report.ts', () => {
     vi.restoreAllMocks();
   });
 
+  it('captures child reports without writing stdout and preserves redaction for a batch', async () => {
+    fmt.setOutput('stdout');
+    const captured = await collector.capture(async () => {
+      collector.startRemote('remote push');
+      collector.setSecrets(['secret-token']);
+      await Promise.resolve();
+      collector.fail('request failed: secret-token');
+      collector.finish(false, 4);
+      throw new Error('request failed: secret-token');
+    });
+    expect(captured.document).toMatchObject({
+      ok: false,
+      errors: ['request failed: [REDACTED]'],
+    });
+    expect(captured.error).toBeInstanceOf(Error);
+    expect(writeSpy).not.toHaveBeenCalled();
+    expect(collector.isActive()).toBe(false);
+    expect(fmt.getOutput()).toBe('stdout');
+    const next = await collector.capture(async () => {
+      collector.startRemote('remote push');
+      collector.finish(true);
+      await Promise.resolve();
+    });
+    expect(next.document).toMatchObject({ ok: true, errors: [] });
+    expect(next.error).toBeUndefined();
+  });
+
+  it('redacts captured failures even if the child already finished its report', async () => {
+    const captured = await collector.capture(async () => {
+      collector.startRemote('remote push');
+      collector.setSecrets(['private-token']);
+      collector.finish(true);
+      await Promise.resolve();
+      throw new Error('late failure private-token');
+    });
+    expect(captured.error).toBeInstanceOf(Error);
+    expect((captured.error as Error).message).toBe('late failure [REDACTED]');
+  });
+
   describe('stripAnsi', () => {
     it('removes colour codes', () => {
       expect(stripAnsi('\u001b[31mred\u001b[39m plain')).toBe('red plain');

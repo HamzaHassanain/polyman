@@ -20,6 +20,7 @@ import type {
   ValidatorTest,
   CheckerTest,
   TestOptions,
+  Material,
 } from './types';
 
 // Re-export types for convenience
@@ -85,14 +86,16 @@ export interface PolygonConfig {
 }
 
 /**
- * Wait before the single retry of a Polygon call, in milliseconds.
+ * Initial retry delay; safe calls use bounded exponential backoff.
  *
  * @internal
  */
 const RETRY_DELAY_MS = 1500;
+const MAX_ATTEMPTS = 4;
+const MAX_RETRY_AFTER_MS = 60000;
 
 /**
- * Methods that `request()` repeats once after a transient failure (network
+ * Methods that `request()` may repeat after a transient failure (network
  * error, HTTP 5xx, or an HTML page instead of JSON). A method is listed only
  * if a second call leaves Polygon in the same state as one call: reads, and
  * uploads that replace the same named item.
@@ -150,6 +153,7 @@ const RETRYABLE_METHODS: ReadonlySet<string> = new Set([
   'problem.saveFile',
   'problem.saveSolution',
   'problem.saveScript',
+  'problem.clearScript',
   'problem.saveTest', // fixed test index
   'problem.setTestGroup',
   'problem.saveTestGroup',
@@ -159,6 +163,9 @@ const RETRYABLE_METHODS: ReadonlySet<string> = new Set([
   'problem.updateInfo',
   'problem.enableGroups',
   'problem.enablePoints',
+  'problem.enableTreatPointsFromCheckerAsPercent',
+  'problem.materials',
+  'problem.setMaterial',
   'problem.editSolutionExtraTags', // sets or removes an explicit tag
 ]);
 
@@ -205,7 +212,27 @@ function parseFailedBody(text: string): { comment?: string } | undefined {
 
 /** Outcome of one HTTP attempt against Polygon. @internal */
 type Attempt =
-  { ok: true; value: unknown } | { ok: false; retry: boolean; error: Error };
+  | { ok: true; value: unknown }
+  | { ok: false; retry: boolean; error: Error; retryAfterMs?: number };
+
+/** Only response metadata is shown: HTML can echo credentials or private source. */
+function responseDescription(response: Response): string {
+  const type = response.headers?.get('content-type')?.split(';')[0].trim();
+  const mediaType =
+    type && /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/i.test(type)
+      ? `, ${type.slice(0, 80)}`
+      : '';
+  return `HTTP ${response.status ?? 'unknown'}${mediaType}`;
+}
+
+function retryAfterMs(response: Response): number | undefined {
+  const value = response.headers?.get('retry-after');
+  if (!value) return undefined;
+  const delay = /^\d+$/.test(value.trim())
+    ? Number(value) * 1000
+    : Date.parse(value) - Date.now();
+  return Number.isFinite(delay) ? Math.max(0, delay) : undefined;
+}
 
 /**
  * Comprehensive SDK for Codeforces Polygon API.
@@ -252,6 +279,8 @@ type Attempt =
 export class PolygonSDK {
   /** @internal */
   private apiKey: string;
+  /** Serialize calls, including retries, so uploads cannot burst concurrently. */
+  private requestQueue: Promise<void> = Promise.resolve();
   /** @internal */
   private apiSecret: string;
   /** @internal */
@@ -287,7 +316,8 @@ export class PolygonSDK {
    */
   private generateSignature(
     methodName: string,
-    params: Record<string, string | number | boolean>
+    params: Record<string, string | number | boolean>,
+    time: number
   ): string {
     // Generate random 6-character string
     const rand = Math.random().toString(36).substring(2, 8);
@@ -296,7 +326,7 @@ export class PolygonSDK {
     const allParams: Record<string, string | number | boolean> = {
       ...params,
       apiKey: this.apiKey,
-      time: Math.floor(Date.now() / 1000),
+      time,
     };
 
     // Sort parameters lexicographically
@@ -332,12 +362,38 @@ export class PolygonSDK {
     params: Record<string, string | number | boolean> = {},
     returnRaw: boolean = false
   ): Promise<T> {
+    const previous = this.requestQueue;
+    let release!: () => void;
+    this.requestQueue = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    await previous;
+    try {
+      return await this.requestWithRetry<T>(methodName, params, returnRaw);
+    } finally {
+      release();
+    }
+  }
+
+  private async requestWithRetry<T>(
+    methodName: string,
+    params: Record<string, string | number | boolean>,
+    returnRaw: boolean
+  ): Promise<T> {
     const mayRetry =
       RETRYABLE_METHODS.has(methodName) && params['checkExisting'] !== true;
-
     let outcome = await this.attempt(methodName, params, returnRaw);
-    if (!outcome.ok && outcome.retry && mayRetry) {
-      await new Promise<void>(resolve => setTimeout(resolve, RETRY_DELAY_MS));
+    for (
+      let attempt = 1;
+      attempt < MAX_ATTEMPTS && !outcome.ok && outcome.retry && mayRetry;
+      attempt++
+    ) {
+      const delay = Math.max(
+        RETRY_DELAY_MS * 2 ** (attempt - 1),
+        outcome.retryAfterMs ?? 0
+      );
+      if (delay > MAX_RETRY_AFTER_MS) break;
+      await new Promise<void>(resolve => setTimeout(resolve, delay));
       outcome = await this.attempt(methodName, params, returnRaw);
     }
     if (!outcome.ok) {
@@ -360,8 +416,8 @@ export class PolygonSDK {
   /**
    * Sends one signed request and classifies the result. A fresh signature is
    * built on every attempt. `retry` is true only for transient failures:
-   * network errors, HTTP 5xx, and an HTML page or unreadable body that did
-   * not come with a 4xx status.
+   * network errors, HTTP 429/5xx, and an HTML page or unreadable body that did
+   * not come with a permanent 4xx status.
    *
    * @internal
    */
@@ -371,7 +427,7 @@ export class PolygonSDK {
     returnRaw: boolean
   ): Promise<Attempt> {
     const time = Math.floor(Date.now() / 1000);
-    const apiSig = this.generateSignature(methodName, params);
+    const apiSig = this.generateSignature(methodName, params, time);
 
     // Convert all params to strings for URLSearchParams
     const stringParams: Record<string, string> = {};
@@ -409,6 +465,18 @@ export class PolygonSDK {
       };
     }
 
+    if (response.status === 429) {
+      const delay = retryAfterMs(response);
+      return {
+        ok: false,
+        retry: true,
+        ...(delay === undefined ? {} : { retryAfterMs: delay }),
+        error: polygonError(
+          `Polygon request ${methodName} rate limited (${responseDescription(response)})${delay === undefined ? '' : `; Retry-After ${Math.ceil(delay / 1000)}s`}`
+        ),
+      };
+    }
+
     if (response.status >= 500) {
       // Polygon can answer a 5xx with a JSON FAILED body that carries the
       // real reason. That is a definitive answer, so do not retry it.
@@ -422,7 +490,7 @@ export class PolygonSDK {
         ok: false,
         retry: true,
         error: polygonError(
-          `Polygon request ${methodName} failed: HTTP ${response.status}`
+          `Polygon request ${methodName} failed: ${responseDescription(response)}`
         ),
       };
     }
@@ -438,7 +506,7 @@ export class PolygonSDK {
           ok: false,
           retry: !isClientError,
           error: polygonError(
-            `Polygon request ${methodName} failed: could not read the response body`,
+            `Polygon request ${methodName} failed: could not read the response body (${responseDescription(response)})`,
             err
           ),
         };
@@ -448,7 +516,7 @@ export class PolygonSDK {
           ok: false,
           retry: !isClientError,
           error: polygonError(
-            `Polygon request ${methodName} returned an HTML page instead of the file`
+            `Polygon request ${methodName} returned an HTML page instead of the file (${responseDescription(response)})`
           ),
         };
       }
@@ -472,7 +540,7 @@ export class PolygonSDK {
         ok: false,
         retry: !isClientError,
         error: polygonError(
-          `Polygon request ${methodName} did not return JSON (HTML page or unreadable body)`,
+          `Polygon request ${methodName} did not return JSON (HTML page or unreadable body; ${responseDescription(response)})`,
           err
         ),
       };
@@ -605,6 +673,29 @@ export class PolygonSDK {
     };
     if (pin) params['pin'] = pin;
     await this.request('problem.updateInfo', params);
+  }
+
+  async enableTreatPointsFromCheckerAsPercent(
+    problemId: number,
+    enable: boolean
+  ): Promise<void> {
+    await this.request('problem.enableTreatPointsFromCheckerAsPercent', {
+      problemId,
+      enable,
+    });
+  }
+
+  async getMaterials(problemId: number): Promise<Material[]> {
+    return this.request<Material[]>('problem.materials', { problemId });
+  }
+
+  async setMaterial(problemId: number, material: Material): Promise<void> {
+    await this.request('problem.setMaterial', {
+      problemId,
+      name: material.name,
+      publishStrategy: material.publishStrategy,
+      items: JSON.stringify(material.items),
+    });
   }
 
   /**
@@ -745,6 +836,20 @@ export class PolygonSDK {
     };
     if (pin) params['pin'] = pin;
     await this.request('problem.saveStatement', params);
+  }
+
+  /** Delete only the exact language requested; callers check existence first. */
+  async deleteStatement(
+    problemId: number,
+    lang: string,
+    pin?: string
+  ): Promise<void> {
+    const params: Record<string, string | number | boolean> = {
+      problemId,
+      lang,
+    };
+    if (pin) params['pin'] = pin;
+    await this.request('problem.deleteStatement', params);
   }
 
   /**
@@ -1443,6 +1548,11 @@ export class PolygonSDK {
     source: string,
     pin?: string
   ): Promise<void> {
+    if (!source.trim())
+      throw new PolymanError(
+        'Generator script is empty; use clearScript to remove it',
+        2
+      );
     const params: Record<string, string | number | boolean> = {
       problemId,
       testset,
@@ -1450,6 +1560,19 @@ export class PolygonSDK {
     };
     if (pin) params['pin'] = pin;
     await this.request('problem.saveScript', params);
+  }
+
+  /** Polygon rejects an empty saveScript source; clearing is a separate API call. */
+  async clearScript(
+    problemId: number,
+    testset: string,
+    pin?: string
+  ): Promise<void> {
+    await this.request('problem.clearScript', {
+      problemId,
+      testset,
+      ...(pin ? { pin } : {}),
+    });
   }
 
   // ==================== Tests Methods ====================
@@ -1488,6 +1611,31 @@ export class PolygonSDK {
     if (noInputs !== undefined) params['noInputs'] = noInputs;
     if (pin) params['pin'] = pin;
     return this.request<Test[]>('problem.tests', params);
+  }
+
+  /** Delete a previously inspected set of tests. Never retried automatically:
+   * a lost response can mean that some or all deletions already happened. */
+  async deleteTests(
+    problemId: number,
+    testset: string,
+    testIndices: number[],
+    pin?: string
+  ): Promise<void> {
+    if (
+      !testIndices.length ||
+      testIndices.some(index => !Number.isSafeInteger(index) || index < 1) ||
+      new Set(testIndices).size !== testIndices.length
+    )
+      throw new PolymanError(
+        'Test deletion requires distinct positive integer indices',
+        2
+      );
+    await this.request('problem.deleteTest', {
+      problemId,
+      testset,
+      testIndices: testIndices.join(','),
+      ...(pin ? { pin } : {}),
+    });
   }
 
   /**

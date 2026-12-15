@@ -408,6 +408,6 @@ export function resolveTestsetTests(
   const lines = parseGeneratorScript(readScriptText(testset, baseDir));
   validateGeneratorReferences(lines, generators);
   const manuals = testset.manualTests ?? [];
-  validateManualTests(manuals);
+  validateManualTests(manuals, baseDir);
   return resolveTests(lines, manuals);
 }

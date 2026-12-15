@@ -35,6 +35,15 @@ src/
     testlib-download.ts   Downloads testlib.h from GitHub
     utils.ts              File ops, path resolution, small shared helpers
     remote/               Polygon-side helpers split out of polygon.ts
+  authoring/      Native Overleaf imports and explicit XeLaTeX PDF builds
+    commands.ts           group/problemset/problem commands and pdf-compile
+    config.ts             Runtime-validated import configuration
+    tex.ts                Balanced statement parsing and compilation path aliases
+    importer.ts           Resource snapshots, file planning, protected updates
+    manifests.ts          Group/Problemset traversal and target creation
+    compiler.ts           Isolated XeLaTeX builds with logs and timeouts
+    gather.ts             Post-build PDF collection, receipts and stale-copy cleanup
+    files.ts / types.ts   Filesystem boundaries and authoring contracts
   agent/          `polyman chat` and `polyman ai`, loaded with import() only by those commands
     index.ts              startChat() + createChatRuntime(): wires everything below
     core/                 Agent loop (AgentSession), event bus + events, context trimming, system prompt
@@ -148,6 +157,26 @@ Every solution has a `tag` (`SolutionTag` in `types.d.ts`):
 
 ## 9. When you need more depth
 
+**Overleaf authoring:** see the `Overleaf authoring` chapter in `GUIDE.md`.
+Import is strictly file/configuration work: never invoke LaTeX from import.
+Only explicit `build`/`pdf-compile` invokes local `xelatex`. Collection builds
+gather PDFs afterward according to Problemset.json `pdfOutput` (default
+`output/pdfs`), naming copies from the sixth contestheader argument; protect
+unrelated/edited files and propagate collection failures. Keep the complete
+imported source immutable during compilation, apply aliases to temporary
+copies, and retain resource snapshots so problems are portable. Use
+`tests/authoring/` for regression coverage. Imported problems are authoring
+skeletons, not fully verified problems: no solutions/validators are invented.
+Import only sample `.in` files, with zero bytes for an empty input. Standard
+input/output sections are optional; do not infer task mode from interaction
+section text. Keep filename validation and duplicate-name checks before
+collection mutations.
+Current styles can use a literal `\StyleResourcePath` macro: redirect its
+definitions in staging, not the font/image macro references themselves.
+Profile `stylesheet` can replace the package snapshot's entry without editing
+the source resource directory. Keep `cppblock`/`filecontents` bodies literal;
+preserve score/limit tables and avoid inferring judge policy from typography.
+
 - **End-user usage** — `README.md`, `GUIDE.md` (90 KB, comprehensive reference), `TUTORIAL.md` (worked example).
 - **Architecture, type system, internals** — `DOCUMENTATION.md` (75 KB).
 - **Windows-specific gotchas** — `NOTES.md`.
@@ -159,4 +188,89 @@ Read these on demand — do not pull all of them into context at the start of a 
 
 ## 10. Commit/PR conventions
 
-Recent log style is short, lowercase, prefix-tagged: `cli: …`, `fix: …`, `configs: …`. Match it. Don't ship commented-out code. Don't add backwards-compat shims for code you control. Run lint and build before opening a PR.
+Use the workspace [Git contribution conventions](../CONTRIBUTING.md). Branches
+use `<type>/<short-description>` and commit subjects use `<type>: <short description>`.
+The types are `add`, `change`, `feat`, `fix`, and `delete`. Don't ship commented-out
+code. Don't add backwards-compat shims for code you control. Run lint and build
+before opening a PR.
+
+**Authoring defaults:** unless statement content is explicitly requested, import only
+Thai statement metadata using the complete sixth `problem` argument as its
+coded title. Remove English and set `removeEnglishStatement: true`. `--statement-content` opts into section/sample extraction. `polyman prepare
+<target> --verify` normalizes manual `.in`/`.out` pairs, synchronizes those names,
+and verifies a whole existing collection. Never create `.ans` jury filenames.
+
+**Problemset pushes:** `remote push <set>` or `<set>/Problemset.json` uses the
+existing ordered collection format and each child's Config.json, with no Latex.json
+requirement. Reject duplicate/escaping members and duplicate remote IDs before
+uploads. Continue after per-problem failures, preserve saved IDs for retries, and
+emit one aggregate JSON document with redacted child reports. Keep single-problem
+reports unchanged. `ReportCollector.capture` isolates sequential child reports.
+
+**Polygon scripts and slugs:** manual-only testsets use `problem.clearScript`;
+never clear with an empty/whitespace `problem.saveScript` source. Generated scripts
+are saved only when nonempty. Coded local problem names include compact titles,
+e.g. c0004-brokennumpad, preferring the fourth contestheader argument. Preserve
+existing problem IDs and the literal coded TeX title separately.
+
+**Problemset commits:** `remote commit <set-or-Problemset.json> "message"` validates
+all member paths and Polygon IDs before the first commit, then commits sequentially
+with one aggregate summary/JSON report. Failures do not stop later members. Remote
+commit uses ID snapshots and does not validate push-only task modes or sources.
+Never automatically retry `problem.commitChanges`; preserve single-target behavior.
+
+**Testlib exports:** Keep `#include "testlib.h"` in Polygon tool sources and
+adapters and rely on Polygon's provided tool support. Never upload testlib.h,
+inline its body, or require a local library copy merely to prepare an export.
+Local compilation may keep a private local header copy. Verify remote tool
+compilation and report any unavailable platform-header support.
+
+Statement default: Thai (`thai`), with the complete coded TeX title and no English
+entry. Keep name-only metadata unless body/examples are explicitly requested.
+`removeEnglishStatement: true` removes English remotely only after Thai saves.
+
+User problem rules: Thai statement metadata with full coded titles; name-only by
+default; never inline testlib. Never publish Polygon attachments/materials without
+explicit `--attachments` (even `--all` does not publish them). Function/API,
+interactive and communication graders require private random-key protection
+against direct participant stdin/stdout bypass; keep keys out of public folders.
+Local problemset releases go to `output/pdfs/` and per-problem ZIPs in `output/attachements/`.
+See workspace `docs/ProblemGuidelines.md` for the complete user guidelines.
+
+Local attachment archives: generate `output/attachements/<problem-id>.zip` only
+when contestant files are required and the public folder is nonempty. Standard
+tasks default to no ZIP; other task modes default to enabled. The local
+`attachmentsRequired` boolean overrides selection. Each ZIP has its files at
+the archive root, preserving any public subdirectories. Never create one combined ZIP.
+
+Public attachment defaults: provide Windows `compile.bat`/`run.bat` alongside
+POSIX `compile.sh`/`run.sh` compatible with macOS and Linux. Quote paths, allow a
+`CXX` compiler executable override, and propagate failure status. Never include
+`.out` files (including sample answers and uppercase variants) in public
+attachments, ZIPs or explicit Polygon attachment exports. Keep expected answers
+in private test directories. See workspace `docs/Workflows/GraderGeneration.md`.
+
+Run helpers inherit terminal stdin for user-typed testcases; never automatically redirect an input file. File redirection is an explicit caller action.
+
+Use `polyman problemset output update [target] --json` to rebuild PDFs, public
+ZIPs and `output/drive-upload/` together; use `polyman problemset drive-upload
+[target] --json` to arrange existing releases only. Targets default to the
+current directory. Problems with ZIPs get a folder named with the complete
+coded English TeX name (spaces retained) containing their PDF and ZIP; other
+PDFs go directly at the Drive root. These commands operate locally. Preserve
+managed receipts and keep diagnostic logs outside output/.
+
+Push and commit now print tagged progress; JSON mode sends progress to stderr.
+Push caches successful component fingerprints under `.polyman/cache/push.json`
+without skipping local verification. Failed test replacement/scoring is retried
+as a unit. Use `polyman remote push . --all --yes --force` to bypass reuse,
+especially after uncommitted browser edits that leave Polygon's revision and
+modified flag unchanged. Attachment/generator publication remains explicit.
+
+## Judge operating system and requested platform tests
+
+- **Linux is the default grader/judge target.** Compile and run native Linux tests, including exact exported models, process exit codes, checker results, constructor/I/O protections and sandbox-friendly capture creation.
+- Do not run Windows tests, cross-compilers, Wine or Windows API-shim simulations unless the user explicitly requests Windows testing. Do not install or search for a Windows toolchain by default, and do not report missing Windows coverage as a blocker for Linux graders.
+- **Local contestant attachments:** whenever compile/run helpers are provided, include `compile.bat` and `run.bat` for Windows, plus portable `compile.sh` and `run.sh` for Linux/macOS. Keep public sample graders/headers compatible with these local helpers.
+- **Official server graders:** run on Linux. Server `.bat` helpers and Windows-specific server-grader implementations are not required. Build and test the private judge on Linux; do not infer server requirements from the contestant attachment platforms.
+- Providing local `.bat` files does not authorize Windows server-grader testing. Windows-specific tests remain opt-in only.

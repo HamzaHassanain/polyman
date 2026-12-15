@@ -51,6 +51,29 @@ interface ProblemInfo {
   interactive: boolean;
   timeLimit: number;
   memoryLimit: number;
+  runTwice?: boolean;
+  interactiveSecondRun?: boolean;
+  skipDuplicatedTestsValidation?: boolean;
+}
+
+interface Material {
+  name: string;
+  publishStrategy: 'NONE' | 'WITH_TUTORIAL' | 'WITH_STATEMENT';
+  items: (
+    | {
+        type: 'RESOURCE_FILES' | 'SOURCE_FILES' | 'AUX_FILES' | 'SOLUTIONS';
+        names: string[];
+      }
+    | {
+        type: 'TEST_INPUTS' | 'TEST_ANSWERS';
+        tests: {
+          testset: string;
+          index?: number;
+          all?: boolean;
+          asInput?: boolean;
+        }[];
+      }
+  )[];
 }
 
 // ==================== Statements ====================
@@ -371,6 +394,18 @@ interface Package {
 
 // ==================== Configuration File ====================
 
+type TaskType =
+  'standard' | 'function' | 'interactive' | 'communication' | 'output-only';
+
+interface LocalGrader {
+  sources: string[];
+  includeDirectories?: string[];
+}
+
+interface LocalCommunication {
+  phases: { args: string[] }[];
+}
+
 /**
  * Optional per-language scaling of the declared `timeLimit`, applied to local
  * runs only (`run`, `verify`, `test`). Polygon does not scale time limits, so
@@ -438,6 +473,14 @@ interface ConfigFile {
   inputFile: string;
   outputFile: string;
   interactive: boolean;
+  // Explicitly permit repeated inputs (for small input domains or repeated trials).
+  skipDuplicatedTestsValidation?: boolean;
+
+  // Optional local task execution mode; legacy interactive=true is honored.
+  taskType?: TaskType;
+  grader?: LocalGrader;
+  interactor?: LocalGenerator;
+  communication?: LocalCommunication;
 
   // Local compilation: value for g++ `-std=` (e.g. 'c++17', 'c++20', 'c++23')
   cppStandard?: string;
@@ -447,7 +490,11 @@ interface ConfigFile {
   description?: string;
   tutorial?: string;
 
+  // Local release archive selection; defaults to nonstandard task modes.
+  attachmentsRequired?: boolean;
+
   // Statements
+  removeEnglishStatement?: boolean;
   statements: {
     [language: string]: StatementConfig;
   };
@@ -459,10 +506,10 @@ interface ConfigFile {
   generators?: LocalGenerator[];
 
   // Checker
-  checker: LocalChecker;
+  checker?: LocalChecker;
 
   // Validator
-  validator: LocalValidator;
+  validator?: LocalValidator;
 
   // Testsets
   testsets?: LocalTestset[];
@@ -548,6 +595,8 @@ interface LocalGenerator {
  * @property {TestlibSourceType} [sourceType] - C++ compiler version (checkers must use testlib.h)
  */
 interface LocalChecker {
+  // False for self-contained judges that need no reference answer.
+  needsAnswer?: boolean;
   name: string;
   source: string;
   isStandard?: boolean;
@@ -764,6 +813,9 @@ interface TestOptions {
  */
 interface LocalTestGroup {
   name: string;
+  // Local scoring: scale the minimum test fraction or require all accepted.
+  points?: number;
+  scoring?: 'minimum' | 'all-or-nothing';
   pointsPolicy?: PointsPolicy;
   feedbackPolicy?: FeedbackPolicy;
   dependencies?: string[];
@@ -795,7 +847,7 @@ interface VerdictTracker {
  * after the checker has judged its output).
  * @typedef TestVerdict
  */
-type TestVerdict = 'OK' | 'WA' | 'PE' | 'TLE' | 'MLE' | 'RTE';
+type TestVerdict = 'OK' | 'WA' | 'PE' | 'TLE' | 'MLE' | 'RTE' | 'PARTIAL';
 
 /**
  * One executed test inside a JSON report.
@@ -816,6 +868,8 @@ interface TestResult {
   timeMs: number;
   message: string;
   solution?: string;
+  score?: number;
+  maxScore?: number;
 }
 
 /**
@@ -840,6 +894,8 @@ interface SolutionResult {
   matchesTag: boolean;
   reason: string;
   tests: TestResult[];
+  score?: number;
+  maxScore?: number;
 }
 
 /**
@@ -857,6 +913,7 @@ interface ReportBase {
  * @interface RunReport
  */
 interface RunReport extends ReportBase {
+  scores?: { solution: string; score: number; maxScore: number }[];
   command: 'run';
   solution: string;
   tag: SolutionTag | null;
@@ -1073,6 +1130,84 @@ interface RemoteReport extends ReportBase {
   warnings: string[];
 }
 
+interface RemotePushOptions {
+  batchSize?: number;
+  force?: boolean;
+  attachments?: boolean;
+  all?: boolean;
+  solutions?: boolean;
+  checker?: boolean;
+  validator?: boolean;
+  generators?: boolean;
+  statements?: boolean;
+  tests?: boolean;
+  metadata?: boolean;
+  info?: boolean;
+  yes?: boolean;
+  name?: string;
+  dryRun?: boolean;
+  json?: boolean;
+}
+
+interface ProblemsetReport extends ReportBase {
+  command: 'remote push' | 'remote commit' | 'remote package' | 'remote pull';
+  scope: 'problemset' | 'group';
+  path: string;
+  name: string;
+  exitCode: number;
+  durationMs: number;
+  errors: string[];
+  summary: { total: number; succeeded: number; failed: number };
+  problems: {
+    id: string;
+    name: string;
+    path: string;
+    ok: boolean;
+    problemId: number | null;
+    exitCode: number;
+    error?: string;
+    backupPath?: string;
+    downloadPath?: string;
+    packageId?: number;
+    packageState?: string;
+    report?: RemoteReport | DiffReport;
+  }[];
+}
+
+interface RemotePullOptions {
+  batchSize?: number;
+  all?: boolean;
+  solutions?: boolean;
+  checker?: boolean;
+  validator?: boolean;
+  generators?: boolean;
+  statements?: boolean;
+  tests?: string;
+  metadata?: boolean;
+  info?: boolean;
+  json?: boolean;
+}
+
+interface ProblemsetPullReport extends ProblemsetReport {
+  command: 'remote pull';
+  destination: string;
+}
+
+interface ProblemsetPushReport extends ProblemsetReport {
+  command: 'remote push';
+  dryRun: boolean;
+}
+
+interface ProblemsetCommitReport extends ProblemsetReport {
+  command: 'remote commit';
+  message: string;
+}
+
+interface ProblemsetPackageReport extends ProblemsetReport {
+  command: 'remote package';
+  packageType: string;
+}
+
 /**
  * How one component differs between the local problem folder and Polygon.
  * - `same`: what a push would send equals what is on Polygon.
@@ -1135,11 +1270,18 @@ type JsonReport =
   | SelfTestReport
   | SolutionTestReport
   | RemoteReport
+  | ProblemsetPullReport
+  | ProblemsetPushReport
+  | ProblemsetCommitReport
+  | ProblemsetPackageReport
   | DiffReport;
 
 // ==================== Exports ====================
 
 export {
+  TaskType,
+  LocalGrader,
+  LocalCommunication,
   // Access & Problems
   AccessType,
   Problem,
@@ -1219,3 +1361,13 @@ export {
 };
 
 export default ConfigFile;
+export type {
+  Material,
+  RemotePushOptions,
+  RemotePullOptions,
+  ProblemsetPullReport,
+  ProblemsetReport,
+  ProblemsetPushReport,
+  ProblemsetCommitReport,
+  ProblemsetPackageReport,
+};

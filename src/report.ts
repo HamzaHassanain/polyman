@@ -10,8 +10,10 @@
  */
 
 import fs from 'fs';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import path from 'path';
 import { fmt } from './formatter';
+import { exitCodeFor, PolymanError } from './errors';
 import type {
   DiffComponent,
   DiffReport,
@@ -67,7 +69,7 @@ export function writeAllSync(fd: number, text: string): void {
   }
 }
 
-function readPolymanVersion(): string {
+export function readPolymanVersion(): string {
   try {
     const raw = fs.readFileSync(
       path.join(__dirname, '..', 'package.json'),
@@ -94,6 +96,8 @@ function summarize(tests: TestResult[]): RunReport['summary'] {
 }
 
 interface SolutionEntry {
+  score?: number;
+  maxScore?: number;
   name: string;
   tag: SolutionTag;
   matchesTag: boolean | null;
@@ -147,15 +151,70 @@ interface ActiveReport {
  * Every method is a no-op until `startRun` / `startVerify` is called, so
  * helpers can record unconditionally.
  */
+interface CollectorState {
+  active: ActiveReport | null;
+  finished: boolean;
+  secrets: string[];
+  captureSink: ((document: JsonReport) => void) | null;
+  captureOutput: ReturnType<typeof fmt.getOutput> | null;
+}
+
+function emptyCollectorState(): CollectorState {
+  return {
+    active: null,
+    finished: false,
+    secrets: [],
+    captureSink: null,
+    captureOutput: null,
+  };
+}
+
 export class ReportCollector {
-  private active: ActiveReport | null = null;
-  private finished = false;
-  private secrets: string[] = [];
+  private readonly contexts = new AsyncLocalStorage<CollectorState>();
+  private readonly defaultState = emptyCollectorState();
   private exitHookInstalled = false;
+
+  private get state(): CollectorState {
+    return this.contexts.getStore() ?? this.defaultState;
+  }
+
+  /** Collect one child command for a batch without emitting another JSON document. */
+  async capture(
+    work: () => Promise<void>
+  ): Promise<{ document: JsonReport | null; error: unknown }> {
+    if (this.isActive() || this.state.captureSink)
+      throw new Error('Cannot nest report capture');
+    return this.contexts.run(emptyCollectorState(), () =>
+      fmt.isolate(async () => {
+        const output = fmt.getOutput();
+        let document: JsonReport | null = null;
+        let error: unknown;
+        this.reset();
+        this.state.captureOutput = output;
+        this.state.captureSink = value => {
+          document = value;
+        };
+        try {
+          await work();
+          this.finish(true);
+        } catch (caught) {
+          error = new PolymanError(
+            this.redact(errorMessage(caught)),
+            exitCodeFor(caught)
+          );
+          this.finish(false, exitCodeFor(caught));
+        } finally {
+          this.reset();
+          fmt.setOutput(output);
+        }
+        return { document, error };
+      })
+    );
+  }
 
   /** Whether a JSON report is being collected. */
   isActive(): boolean {
-    return this.active !== null && !this.finished;
+    return this.state.active !== null && !this.state.finished;
   }
 
   /** Begin collecting a `run` report for the requested solution name. */
@@ -205,7 +264,7 @@ export class ReportCollector {
    * report is active, so `verify` does not collect these.
    */
   recordGeneratedTest(result: GeneratedTestResult): void {
-    const simple = this.active?.simple;
+    const simple = this.state.active?.simple;
     if (simple?.kind !== 'generate') return;
     const entry: GeneratedTestResult = { ...result };
     if (entry.error !== undefined) {
@@ -219,7 +278,7 @@ export class ReportCollector {
    * report is active, so `verify` does not collect these.
    */
   recordValidatedTest(result: ValidatedTestResult): void {
-    const simple = this.active?.simple;
+    const simple = this.state.active?.simple;
     if (simple?.kind !== 'validate') return;
     upsertTest(simple.validated, {
       ...result,
@@ -233,7 +292,7 @@ export class ReportCollector {
    */
   startSelfTest(target: SelfTestTarget): void {
     this.start(`test ${target}`, '', 'selftest');
-    if (this.active?.simple) this.active.simple.target = target;
+    if (this.state.active?.simple) this.state.active.simple.target = target;
   }
 
   /**
@@ -246,8 +305,8 @@ export class ReportCollector {
 
   /** Records one validator or checker self-test case. */
   recordSelfTestCase(testCase: SelfTestCase): void {
-    if (this.active?.simple?.kind !== 'selftest') return;
-    this.active.simple.cases.push({
+    if (this.state.active?.simple?.kind !== 'selftest') return;
+    this.state.active.simple.cases.push({
       ...testCase,
       message: stripAnsi(testCase.message).trim(),
     });
@@ -257,8 +316,8 @@ export class ReportCollector {
    * Records the main and the target solution of a `test <solution>` report.
    */
   setSolutionTest(main: LocalSolution, target: LocalSolution): void {
-    if (this.active?.simple?.kind !== 'solution-test') return;
-    this.active.simple.mainSolution = main.name;
+    if (this.state.active?.simple?.kind !== 'solution-test') return;
+    this.state.active.simple.mainSolution = main.name;
     this.setRunSolutions([target]);
   }
 
@@ -274,8 +333,8 @@ export class ReportCollector {
 
   /** Sets the Polygon problem ID of a remote report. */
   setProblemId(problemId: number): void {
-    if (!this.active?.simple) return;
-    this.active.simple.problemId = problemId;
+    if (!this.state.active?.simple) return;
+    this.state.active.simple.problemId = problemId;
   }
 
   /**
@@ -283,7 +342,7 @@ export class ReportCollector {
    * text is stored without colour codes.
    */
   addAction(entry: RemoteAction): void {
-    if (this.active?.simple?.kind !== 'remote') return;
+    if (this.state.active?.simple?.kind !== 'remote') return;
     const action: RemoteAction = {
       component: entry.component,
       name: entry.name,
@@ -293,7 +352,7 @@ export class ReportCollector {
     if (entry.error !== undefined) {
       action.error = stripAnsi(entry.error).trim();
     }
-    this.active.simple.actions.push(action);
+    this.state.active.simple.actions.push(action);
   }
 
   /**
@@ -310,8 +369,8 @@ export class ReportCollector {
    * Ignored unless a diff report is active.
    */
   addDiffComponent(entry: DiffComponent): void {
-    if (this.active?.simple?.kind !== 'diff') return;
-    this.active.simple.components.push({ ...entry });
+    if (this.state.active?.simple?.kind !== 'diff') return;
+    this.state.active.simple.components.push({ ...entry });
   }
 
   /**
@@ -319,19 +378,20 @@ export class ReportCollector {
    * printed. Every message in the JSON document has them replaced.
    */
   setSecrets(values: string[]): void {
-    this.secrets = values.filter(value => value.length > 0);
+    this.state.secrets = values.filter(value => value.length > 0);
+    fmt.setSecrets(this.state.secrets);
   }
 
   /** Sets the `path` of a path report. */
   setPath(value: string): void {
-    if (!this.active?.simple) return;
-    this.active.simple.path = value;
+    if (!this.state.active?.simple) return;
+    this.state.active.simple.path = value;
   }
 
   /** Sets the `items` of a list report. */
   setItems(items: unknown[]): void {
-    if (!this.active?.simple) return;
-    this.active.simple.items = items;
+    if (!this.state.active?.simple) return;
+    this.state.active.simple.items = items;
   }
 
   /**
@@ -339,20 +399,20 @@ export class ReportCollector {
    * report's `tag` is that solution's tag; otherwise it is null.
    */
   setRunSolutions(solutions: LocalSolution[]): void {
-    if (!this.active) return;
+    if (!this.state.active) return;
     for (const solution of solutions) {
       this.ensureSolution(solution);
     }
-    this.active.requestedTag =
+    this.state.active.requestedTag =
       solutions.length === 1 ? (solutions[0]?.tag ?? null) : null;
   }
 
   /** Marks the start of a named pipeline step. */
   beginStep(name: string): void {
-    if (!this.active) return;
+    if (!this.state.active) return;
     const step: StepResult = { name, ok: true, errors: [] };
-    this.active.steps.push(step);
-    this.active.currentStep = step;
+    this.state.active.steps.push(step);
+    this.state.active.currentStep = step;
   }
 
   /**
@@ -360,13 +420,13 @@ export class ReportCollector {
    * for every `fmt.error` while a report is active.
    */
   addError(message: string): void {
-    if (!this.active) return;
+    if (!this.state.active) return;
     const clean = stripAnsi(message).trim();
     if (!clean) return;
-    if (!this.active.errors.includes(clean)) {
-      this.active.errors.push(clean);
+    if (!this.state.active.errors.includes(clean)) {
+      this.state.active.errors.push(clean);
     }
-    const step = this.active.currentStep;
+    const step = this.state.active.currentStep;
     if (step && !step.errors.includes(clean)) {
       step.errors.push(clean);
     }
@@ -377,10 +437,10 @@ export class ReportCollector {
    * `warnings` array of the verify and remote reports.
    */
   addWarning(message: string): void {
-    if (!this.active) return;
+    if (!this.state.active) return;
     const clean = stripAnsi(message).trim();
-    if (clean && !this.active.warnings.includes(clean)) {
-      this.active.warnings.push(clean);
+    if (clean && !this.state.active.warnings.includes(clean)) {
+      this.state.active.warnings.push(clean);
     }
   }
 
@@ -389,18 +449,27 @@ export class ReportCollector {
    * failure decides `failedStep`.
    */
   fail(message: string): void {
-    if (!this.active) return;
+    if (!this.state.active) return;
     this.addError(message);
-    const step = this.active.currentStep;
+    const step = this.state.active.currentStep;
     if (step) {
       step.ok = false;
-      this.active.failedStep ??= step.name;
+      this.state.active.failedStep ??= step.name;
     }
+  }
+
+  setSolutionScore(
+    solution: LocalSolution,
+    score: number,
+    maxScore: number
+  ): void {
+    if (!this.state.active) return;
+    Object.assign(this.ensureSolution(solution), { score, maxScore });
   }
 
   /** Records a test executed for a solution. */
   recordTest(solution: LocalSolution, result: TestResult): void {
-    if (!this.active) return;
+    if (!this.state.active) return;
     const entry = this.ensureSolution(solution);
     const existing = entry.tests.find(
       t => t.testset === result.testset && t.index === result.index
@@ -423,7 +492,7 @@ export class ReportCollector {
     verdict: TestVerdict,
     message: string
   ): void {
-    if (!this.active) return;
+    if (!this.state.active) return;
     const entry = this.ensureSolution(solution);
     const existing = entry.tests.find(
       t => t.testset === testset && t.index === index
@@ -448,7 +517,7 @@ export class ReportCollector {
     matchesTag: boolean,
     reason: unknown
   ): void {
-    if (!this.active) return;
+    if (!this.state.active) return;
     const entry = this.ensureSolution(solution);
     entry.matchesTag = matchesTag;
     entry.reason = stripAnsi(errorMessage(reason)).trim();
@@ -464,24 +533,29 @@ export class ReportCollector {
    *   Defaults to 0 when ok and 1 otherwise.
    */
   finish(ok: boolean, exitCode: number = ok ? 0 : 1): void {
-    if (!this.active || this.finished) return;
-    this.finished = true;
+    if (!this.state.active || this.state.finished) return;
+    this.state.finished = true;
     if (!ok) {
-      const step = this.active.currentStep;
-      if (step && this.active.failedStep === null) {
+      const step = this.state.active.currentStep;
+      if (step && this.state.active.failedStep === null) {
         step.ok = false;
-        this.active.failedStep = step.name;
+        this.state.active.failedStep = step.name;
       }
     }
     const document = this.render(ok, exitCode);
-    writeAllSync(process.stdout.fd, `${JSON.stringify(document, null, 2)}\n`);
+    if (this.state.captureSink) this.state.captureSink(document);
+    else
+      writeAllSync(process.stdout.fd, `${JSON.stringify(document, null, 2)}\n`);
   }
 
   /** Discards any collected state and restores the formatter (tests). */
   reset(): void {
-    this.active = null;
-    this.finished = false;
-    this.secrets = [];
+    this.state.active = null;
+    this.state.finished = false;
+    this.state.secrets = [];
+    fmt.setSecrets([]);
+    this.state.captureSink = null;
+    this.state.captureOutput = null;
     fmt.setOutput('stdout');
     fmt.setErrorSink(null);
   }
@@ -491,7 +565,7 @@ export class ReportCollector {
     requestedSolution: string,
     simpleKind: SimpleKind | null = null
   ): void {
-    this.active = {
+    this.state.active = {
       command,
       simple:
         simpleKind === null
@@ -519,8 +593,8 @@ export class ReportCollector {
       warnings: [],
       solutions: new Map(),
     };
-    this.finished = false;
-    fmt.setOutput('stderr');
+    this.state.finished = false;
+    fmt.setOutput(this.state.captureOutput ?? 'stderr');
     fmt.setErrorSink(message => this.addError(message));
     if (!this.exitHookInstalled) {
       this.exitHookInstalled = true;
@@ -531,7 +605,7 @@ export class ReportCollector {
   }
 
   private ensureSolution(solution: LocalSolution): SolutionEntry {
-    const active = this.active!;
+    const active = this.state.active!;
     let entry = active.solutions.get(solution.name);
     if (!entry) {
       entry = {
@@ -549,14 +623,14 @@ export class ReportCollector {
   /** Replaces every registered secret in `text`. */
   private redact(text: string): string {
     let clean = text;
-    for (const secret of this.secrets) {
+    for (const secret of this.state.secrets) {
       clean = clean.split(secret).join(REDACTED);
     }
     return clean;
   }
 
   private render(ok: boolean, exitCode: number): JsonReport {
-    const active = this.active!;
+    const active = this.state.active!;
     const base = {
       schemaVersion: 1 as const,
       polymanVersion: readPolymanVersion(),
@@ -610,6 +684,17 @@ export class ReportCollector {
               : entry.reason,
           tests,
           summary: summarize(tests),
+          ...(entry?.score !== undefined
+            ? {
+                scores: [
+                  {
+                    solution: entry.name,
+                    score: entry.score,
+                    maxScore: entry.maxScore!,
+                  },
+                ],
+              }
+            : {}),
         };
         return solutionTest;
       }
@@ -669,6 +754,17 @@ export class ReportCollector {
         tests,
         summary: summarize(tests),
         errors: ok ? [] : [...active.errors],
+        ...(entries.some(e => e.score !== undefined)
+          ? {
+              scores: entries
+                .filter(e => e.score !== undefined)
+                .map(e => ({
+                  solution: e.name,
+                  score: e.score!,
+                  maxScore: e.maxScore!,
+                })),
+            }
+          : {}),
       };
       return run;
     }
@@ -684,6 +780,9 @@ export class ReportCollector {
             ? 'Not evaluated: verification stopped before comparison'
             : entry.reason,
         tests: entry.tests.map(t => ({ ...t })),
+        ...(entry.score !== undefined
+          ? { score: entry.score, maxScore: entry.maxScore! }
+          : {}),
       });
     }
     const verify: VerifyReport = {

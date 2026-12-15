@@ -506,6 +506,30 @@ describe('diffing.ts', () => {
   });
 
   describe('statements', () => {
+    it('compares name-only Thai metadata and previews explicit English removal', async () => {
+      const { sdk } = buildSdk({
+        getStatements: {
+          thai: { name: 'Old title' },
+          english: { name: 'Old English' },
+        },
+      });
+      const { components, warnings } = await diffProblem(
+        sdk,
+        7,
+        dir,
+        asConfig({
+          removeEnglishStatement: true,
+          statements: { thai: { name: 'C0002 - AxB', encoding: 'UTF-8' } },
+        })
+      );
+      expect(statusOf(components, 'statement', 'thai/name')).toBe('changed');
+      expect(components).not.toContainEqual({
+        component: 'statement',
+        name: 'thai',
+        status: 'remote-only',
+      });
+      expect(warnings.join(' ')).toContain('English statement will be removed');
+    });
     it('compares one entry per language and section', async () => {
       const legend = write('statements/english/legend.tex', 'Legend\n');
       const input = write('statements/english/input.tex', 'Input\n');
@@ -611,7 +635,10 @@ describe('diffing.ts', () => {
         })
       );
 
-      expect(components.map(entry => entry.name)).toEqual(['english/legend']);
+      expect(components.map(entry => entry.name)).toEqual([
+        'english/name',
+        'english/legend',
+      ]);
     });
 
     it('warns when statements cannot be read', async () => {
@@ -679,7 +706,7 @@ describe('diffing.ts', () => {
     it('ignores the empty lines Polygon drops from a saved script', async () => {
       // Real answer from Polygon after a push: the blank line is gone.
       const { sdk } = buildSdk({
-        getScript: '<#-- header -->\r\ngen 1 2 > $\r\n',
+        getScript: 'gen 1 2 > $\r\n',
       });
 
       const { components } = await diffProblem(
@@ -874,6 +901,7 @@ describe('diffing.ts', () => {
         'solution',
         'checker',
         'generator',
+        'statement',
         'statement',
         'generator-script',
       ]);

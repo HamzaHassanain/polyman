@@ -7,6 +7,7 @@
  */
 
 import './node-version-check';
+import { parseBatchSize } from './helpers/remote/batch';
 import { Argument, Command } from 'commander';
 import { readFileSync } from 'fs';
 import { join } from 'path';
@@ -46,6 +47,7 @@ import { configureTerminal } from './terminal';
 import { PolymanError, exitCodeFor } from './errors';
 import { fmt } from './formatter';
 import { resolveTheme, type Theme } from './theme';
+import { registerAuthoringCommands } from './authoring/commands';
 
 configureTerminal();
 
@@ -87,6 +89,8 @@ program
 const NO_CACHE_DESCRIPTION =
   'Recompile every source instead of reusing cached binaries';
 
+registerAuthoringCommands(program);
+
 // ============================================================================
 // LOCAL COMMANDS
 // ============================================================================
@@ -120,13 +124,17 @@ program
  */
 program
   .command('download-testlib')
-  .description('Download testlib.h to the current directory')
+  .description('Download testlib.h or install local generator headers')
+  .option(
+    '--from <directory>',
+    'Copy local testlib.h and optional genlib.h offline'
+  )
   .option(
     '--json',
     'Print a JSON report to stdout (human output goes to stderr)'
   )
-  .action(async (options: { json?: boolean }) => {
-    await downloadTestlibAction({ json: options.json === true });
+  .action(async (options: { json?: boolean; from?: string }) => {
+    await downloadTestlibAction(options);
   });
 
 // ============================================================================
@@ -267,6 +275,9 @@ program
       }
 
       await generateTestsAction(target, modifier, {
+        ...(options.group && /^\d+$/.test(options.group)
+          ? { modifierKind: 'group' as const }
+          : {}),
         json: options.json === true,
       });
     }
@@ -328,6 +339,9 @@ program
       }
 
       await validateTestsAction(target, modifier, {
+        ...(options.group && /^\d+$/.test(options.group)
+          ? { modifierKind: 'group' as const }
+          : {}),
         json: options.json === true,
       });
     }
@@ -392,6 +406,9 @@ program
       }
 
       await runSolutionAction(solutionName, target, modifier, {
+        ...(options.group && /^\d+$/.test(options.group)
+          ? { modifierKind: 'group' as const }
+          : {}),
         json: options.json === true,
       });
     }
@@ -562,8 +579,15 @@ remote
  * polyman remote pull 123456 ./my-problem --all  # Pull everything (default)
  * */
 remote
-  .command('pull <problem-id> <directory>')
-  .description('Pull a problem from Polygon to local directory')
+  .command('pull <source> <directory>')
+  .option(
+    '--batch-size <int>',
+    'Maximum concurrent problem pulls (default: 1)',
+    parseBatchSize
+  )
+  .description(
+    'Pull a Polygon problem, local Problemset.json or Group.json registry to a directory'
+  )
   .option('-a, --all', 'Pull all components')
   .option('-s, --solutions', 'Pull solutions')
   .option('-c, --checker', 'Pull checker')
@@ -585,6 +609,7 @@ remote
       problemId: string,
       directory: string,
       options: {
+        batchSize?: number;
         all?: boolean;
         solutions?: boolean;
         checker?: boolean;
@@ -613,12 +638,33 @@ remote
  * */
 remote
   .command('push <directory>')
-  .description('Push local problem to Polygon')
-  .option('-a, --all', 'Push all components ')
+  .option(
+    '--batch-size <int>',
+    'Maximum concurrent problem pushes (default: 1)',
+    parseBatchSize
+  )
+  .description(
+    'Push a local problem or every entry in Problemset.json to Polygon'
+  )
+  .option(
+    '-a, --all',
+    'Push default components with manual tests (generators/attachments require explicit flags)'
+  )
+  .option(
+    '--attachments',
+    'Explicitly publish local public attachments/materials to Polygon'
+  )
+  .option(
+    '--force',
+    'Ignore successful-section upload cache and upload selected components again'
+  )
   .option('-s, --solutions', 'Push solutions')
   .option('-c, --checker', 'Push checker')
   .option('-v, --validator', 'Push validator')
-  .option('-g, --generators', 'Push generators')
+  .option(
+    '-g, --generators',
+    'Explicitly upload generators and use generation scripts with --tests/--all'
+  )
   .option('-S, --statements', 'Push statements')
   .option('-t, --tests', 'Push tests')
   .option('-m, --metadata', 'Push metadata (description and tags)')
@@ -637,7 +683,10 @@ remote
     async (
       directory: string,
       options: {
+        batchSize?: number;
+        force?: boolean;
         all?: boolean;
+        attachments?: boolean;
         solutions?: boolean;
         checker?: boolean;
         validator?: boolean;
@@ -694,15 +743,16 @@ remote
   });
 
 /**
- * Command: remote commit <problem-id> <message>
+ * Command: remote commit <target> <message>
  * Commits changes to a problem on Polygon associated with the user's registered API key
  * @example
  * polyman remote commit 123456 "Updated test cases"
  * polyman remote commit ./my-problem "Fixed validator"
+ * polyman remote commit ./my-problemset "Finalize all problems"
  * */
 remote
-  .command('commit <problem-id> <message>')
-  .description('Commit changes to Polygon problem')
+  .command('commit <target> <message>')
+  .description('Commit a Polygon problem or every member of a local problemset')
   .option(
     '--json',
     'Print a JSON report to stdout (human output goes to stderr)'
@@ -724,7 +774,9 @@ remote
  * */
 remote
   .command('package <problem-id> <type>')
-  .description('Build problem package on Polygon')
+  .description(
+    'Build verified Polygon packages; problemset builds run concurrently'
+  )
   .option(
     '--json',
     'Print a JSON report to stdout (human output goes to stderr)'
@@ -914,6 +966,7 @@ void resolveTheme().then(async resolved => {
   theme = resolved;
   fmt.setTheme(resolved);
   await program.parseAsync(process.argv).catch((error: unknown) => {
+    fmt.setOutput('stderr');
     const message = error instanceof Error ? error.message : String(error);
     fmt.error(message);
     if (error instanceof PolymanError && error.hint) {

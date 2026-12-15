@@ -647,6 +647,20 @@ describe('steps.ts', () => {
   });
 
   describe('stepGenerateTestsForVerification', () => {
+    it('verifies manual-only problems without a generators property', async () => {
+      const config = baseConfig({
+        testsets: [
+          { name: 'tests', manualTests: [{ index: 1, input: '1.in' }] },
+        ],
+      });
+      delete config.generators;
+      await steps.stepGenerateTestsForVerification(1, config);
+      expect(testset.generateAllTestsets).toHaveBeenCalledWith(
+        config.testsets,
+        []
+      );
+    });
+
     it('should call generateAllTestsets', async () => {
       const config = baseConfig({
         generators: [{ name: 'g', source: 'g.cpp' }],

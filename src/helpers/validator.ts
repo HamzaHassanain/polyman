@@ -26,7 +26,8 @@ import {
 import { DEFAULT_TIMEOUT, DEFAULT_MEMORY_LIMIT } from './utils';
 import { fmt } from '../formatter';
 import { LimitExceededError, PolymanError } from '../errors';
-import { getTestIndicesForGroup } from './testset';
+import { getResolvedTests, getTestIndicesForGroup } from './testset';
+import { quoteShellArgument } from './shell';
 import { report } from '../report';
 
 function errorText(error: unknown): string {
@@ -84,11 +85,16 @@ async function runValidator(
   execCommand: string,
   testFilePath: string,
   expectedVerdict: ValidatorVerdict,
-  observe?: (actual: ValidatorVerdict, message: string) => void
+  observe?: (actual: ValidatorVerdict, message: string) => void,
+  context: { testset?: string; group?: string } = {}
 ) {
+  const args = [
+    ...(context.testset !== undefined ? ['--testset', context.testset] : []),
+    ...(context.group !== undefined ? ['--group', context.group] : []),
+  ];
   let didCatchInvalid = false;
   await executor.executeWithRedirect(
-    execCommand,
+    [execCommand, ...args.map(quoteShellArgument)].join(' '),
     {
       timeout: DEFAULT_TIMEOUT,
       memoryLimitMB: DEFAULT_MEMORY_LIMIT,
@@ -129,6 +135,21 @@ async function runValidator(
   }
 }
 
+/** Pass each test's actual group to testlib's validator.group(). */
+function validationContext(testsetName: string, index: number) {
+  const config = readConfigFile();
+  const testset = config?.testsets?.find(t => t.name === testsetName);
+  const group = testset
+    ? getResolvedTests(testset, config.generators ?? []).find(
+        test => test.index === index
+      )?.group
+    : undefined;
+  return {
+    testset: testsetName,
+    ...(group !== undefined ? { group } : {}),
+  };
+}
+
 /**
  * Validates a single test in a testset.
  *
@@ -164,7 +185,13 @@ export async function validateSingleTest(
     }
 
     try {
-      await runValidator(compiledPath, testFilePath, 'VALID');
+      await runValidator(
+        compiledPath,
+        testFilePath,
+        'VALID',
+        undefined,
+        validationContext(testsetName, testIndex)
+      );
       report.recordValidatedTest({
         testset: testsetName,
         index: testIndex,
@@ -229,7 +256,13 @@ export async function validateTestset(
     for (const { testFile, index } of tests) {
       const testFilePath = path.join(testsDir, testFile);
       try {
-        await runValidator(compiledPath, testFilePath, 'VALID');
+        await runValidator(
+          compiledPath,
+          testFilePath,
+          'VALID',
+          undefined,
+          validationContext(testsetName, index)
+        );
         report.recordValidatedTest({
           testset: testsetName,
           index,
@@ -297,7 +330,15 @@ export async function validateGroup(
     for (const testIndex of groupIndices) {
       const testFilePath = path.join(testsDir, `test${testIndex}.txt`);
       try {
-        await runValidator(compiledPath, testFilePath, 'VALID');
+        await runValidator(
+          compiledPath,
+          testFilePath,
+          'VALID',
+          undefined,
+          groupName === 'all'
+            ? validationContext(testset.name, testIndex)
+            : { testset: testset.name, group: groupName }
+        );
         report.recordValidatedTest({
           testset: testset.name,
           group: groupName,
@@ -475,7 +516,8 @@ export async function runValidatorTests(validator: LocalValidator) {
     const validatorTests = await parseValidatorTests(validator.testsFilePath!);
     const testsDir = path.resolve(process.cwd(), 'validator_tests');
 
-    for (const [index, { expectedVerdict }] of validatorTests.entries()) {
+    for (const [index, test] of validatorTests.entries()) {
+      const { expectedVerdict } = test;
       const testFileDir = path.join(testsDir, `test${index + 1}.txt`);
       let actual = 'ERROR';
       let detail = '';
@@ -487,6 +529,10 @@ export async function runValidatorTests(validator: LocalValidator) {
           (verdict, message) => {
             actual = verdict;
             detail = message;
+          },
+          {
+            ...(test.testset !== undefined ? { testset: test.testset } : {}),
+            ...(test.group !== undefined ? { group: test.group } : {}),
           }
         );
         report.recordSelfTestCase({

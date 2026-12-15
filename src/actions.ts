@@ -1,9 +1,53 @@
+import { parseBatchSize } from './helpers/remote/batch';
+import {
+  collectionManifest,
+  loadCollectionPull,
+  runCollectionPull,
+} from './helpers/remote/collection-pull';
 /**
  * @fileoverview Action functions for CLI commands.
  * Implements high-level workflows for problem template creation, test generation,
  * validation, solution execution, and full problem verification.
  * Each action corresponds to a CLI command and orchestrates multiple helper functions.
  */
+
+import {
+  taskType,
+  validateTaskConfig,
+  assertRemoteTaskSupported,
+} from './helpers/task-config';
+import { runTaskSolutions } from './helpers/task-runner';
+import { prepareTaskJudging } from './helpers/task-workflow';
+import { polygonNameFromEnglish } from './authoring/tex';
+import { installLocalHeaders } from './helpers/testlib-download';
+import {
+  loadProblemsetRemote,
+  problemsetManifest,
+  runProblemsetPush,
+  runProblemsetCommit,
+  runProblemsetPackage,
+} from './helpers/remote/problemset';
+import { readPolymanVersion, writeAllSync } from './report';
+import type {
+  RemotePushOptions,
+  RemotePullOptions,
+  ProblemsetPullReport,
+  ProblemsetPushReport,
+  ProblemsetCommitReport,
+  ProblemsetPackageReport,
+} from './types';
+import { preparePolygonExport } from './helpers/remote/task-export';
+import type { PolygonExport } from './helpers/remote/task-export';
+import { verifyPolygonExport } from './helpers/remote/task-export-preflight';
+import { inspectPolygonUpload } from './helpers/remote/upload-validation';
+import { verifyLocalBeforePush } from './helpers/remote/local-verification';
+import { readJson } from './authoring/files';
+import type ConfigFile from './types';
+import {
+  uploadPolygonTaskSupport,
+  uploadPolygonTaskScoring,
+  uploadPolygonTaskMaterials,
+} from './helpers/remote/task-pushing';
 
 import {
   stepCreateDirectoryStructure,
@@ -106,6 +150,13 @@ import type { PullFailure } from './helpers/remote/pulling';
 import type { ProblemDiff } from './helpers/remote/diffing';
 import type { DiffComponent, DiffStatus } from './types';
 
+import {
+  PushCache,
+  pushFingerprint,
+  readPushCheckpoint,
+  refreshPushCacheCheckpoint,
+} from './helpers/remote/push-cache';
+import { remoteProgress } from './helpers/remote/progress';
 import { fmt } from './formatter';
 import { report } from './report';
 
@@ -261,8 +312,8 @@ export const listAvailableCheckersAction = (
  * Saves the file to the current working directory and provides
  * platform-specific installation instructions for system-wide usage.
  *
- * @param {{ json?: boolean }} [options] - With `json`, print a JSON report
- *   (with the absolute `path` of testlib.h) to stdout.
+ * @param options - With `json`, print a JSON path report. With `from`, install
+ *   a local testlib.h and optional genlib.h instead of downloading.
  *
  * @returns {Promise<void>} Resolves when download and save complete
  *
@@ -276,14 +327,25 @@ export const listAvailableCheckersAction = (
  * // Shows installation instructions for /usr/include or /usr/local/include
  */
 export const downloadTestlibAction = async (
-  options: { json?: boolean } = {}
+  options: { json?: boolean; from?: string } = {}
 ) => {
   if (options.json) {
     report.startPath('download-testlib');
   }
-  fmt.section('📥 DOWNLOAD TESTLIB.H');
+  fmt.section(
+    options.from === undefined
+      ? '📥 DOWNLOAD TESTLIB.H'
+      : '📥 INSTALL LOCAL HEADERS'
+  );
 
   try {
+    if (options.from !== undefined) {
+      installLocalHeaders(options.from);
+      report.setPath(path.join(process.cwd(), 'testlib.h'));
+      fmt.successBox('LOCAL HEADERS INSTALLED SUCCESSFULLY!');
+      report.finish(true);
+      return;
+    }
     let stepNum = 1;
 
     // step 1: Download testlib.h
@@ -375,7 +437,7 @@ export const downloadTestlibAction = async (
 export const generateTestsAction = async (
   target: string,
   modifier?: string,
-  options: { json?: boolean } = {}
+  options: { json?: boolean; modifierKind?: 'group' } = {}
 ) => {
   if (options.json) {
     report.startGenerate();
@@ -403,7 +465,7 @@ export const generateTestsAction = async (
       // Find the testset
       const testset = findTestset(config.testsets!, target);
 
-      if (modifier && isNumeric(modifier)) {
+      if (modifier && isNumeric(modifier) && options.modifierKind !== 'group') {
         // Generate single test
         const testIndex = parseInt(modifier, 10);
         fmt.section(
@@ -516,7 +578,7 @@ export const generateTestsAction = async (
 export const validateTestsAction = async (
   target: string,
   modifier?: string,
-  options: { json?: boolean } = {}
+  options: { json?: boolean; modifierKind?: 'group' } = {}
 ) => {
   if (options.json) {
     report.startValidate();
@@ -544,7 +606,7 @@ export const validateTestsAction = async (
       // Find the testset
       const testset = findTestset(config.testsets!, target);
 
-      if (modifier && isNumeric(modifier)) {
+      if (modifier && isNumeric(modifier) && options.modifierKind !== 'group') {
         // Validate single test
         const testIndex = parseInt(modifier, 10);
         fmt.section(
@@ -649,7 +711,7 @@ export const runSolutionAction = async (
   solutionName: string,
   target: string,
   modifier?: string,
-  options: { json?: boolean } = {}
+  options: { json?: boolean; modifierKind?: 'group' } = {}
 ) => {
   if (options.json) {
     report.startRun(solutionName);
@@ -661,6 +723,17 @@ export const runSolutionAction = async (
       solutionName
     );
     report.setRunSolutions(matchingSolutions);
+    validateTaskConfig(config);
+    if (taskType(config) !== 'standard') {
+      await prepareTaskJudging(config);
+      await runTaskSolutions(config, matchingSolutions, {
+        ...(options.modifierKind ? { modifierKind: options.modifierKind } : {}),
+        target,
+        ...(modifier !== undefined ? { modifier } : {}),
+      });
+      report.finish(true);
+      return;
+    }
 
     let stepNum = 1;
 
@@ -713,7 +786,7 @@ export const runSolutionAction = async (
         fmt.successBox(
           `${solutionName.toUpperCase()} RAN ON TESTSET ${testset.name.toUpperCase()}!`
         );
-      } else if (isNumeric(modifier)) {
+      } else if (isNumeric(modifier) && options.modifierKind !== 'group') {
         // Run on specific test
         const testIndex = parseInt(modifier, 10);
         fmt.section(
@@ -867,6 +940,20 @@ export const testWhatAction = async (
         fmt.successBox('CHECKER TESTS PASSED!');
         break;
       default: {
+        const taskConfig = readConfigFile();
+        validateTaskConfig(taskConfig);
+        if (taskType(taskConfig) !== 'standard') {
+          if (what === 'all')
+            throw new PolymanError(
+              'test expects one solution name; use verify to check all submissions',
+              2
+            );
+          const solutions = findMatchingSolutions(taskConfig.solutions, what);
+          report.setRunSolutions(solutions);
+          await prepareTaskJudging(taskConfig);
+          await runTaskSolutions(taskConfig, solutions, {}, true);
+          break;
+        }
         // Testing a solution against main-correct
 
         // step 1: Validate configuration
@@ -961,6 +1048,16 @@ export const fullVerificationAction = async (
     report.beginStep('read-config');
     const config = readConfigFile();
     validateTimeLimitMultipliers(config);
+    validateTaskConfig(config);
+    if (taskType(config) !== 'standard') {
+      if (!config.solutions?.length)
+        throw new Error('No submissions configured');
+      await prepareTaskJudging(config, true);
+      await runTaskSolutions(config, config.solutions, {}, true);
+      fmt.successBox('FULL VERIFICATION COMPLETE!');
+      report.finish(true);
+      return;
+    }
     ensureConfigSourcesExist(config);
     let stepNum = 1;
 
@@ -1415,9 +1512,9 @@ export const remoteListProblemsAction = async (
 };
 
 /**
- * Pulls a problem from Polygon and saves it in Polyman's template structure.
- * Downloads all problem files including solutions, tests, checker, validator, etc.
- * If local problem exists with same ID, prompts user to merge or overwrite.
+ * Pulls a Polygon problem or every problem registered in a local collection.
+ * Collection downloads are staged, then installed with backups of changed files.
+ * Single-problem pulls retain their direct-download behavior.
  *
  * @param {string} problemIdOrPath - Problem ID or path to directory with Config.json
  * @param {string} savePath - Directory path where problem should be saved
@@ -1439,20 +1536,75 @@ export const remoteListProblemsAction = async (
  * // Uses problem ID from Config.json in current directory
  */
 export const remotePullProblemAction = async (
+  source: string,
+  destination: string,
+  options: RemotePullOptions = {}
+): Promise<void> => {
+  parseBatchSize(options.batchSize);
+  const manifest = collectionManifest(source);
+  if (!manifest)
+    return remotePullSingleProblemAction(source, destination, options);
+  if (options.json) fmt.setOutput('stderr');
+  let outcome: ProblemsetPullReport;
+  try {
+    const plan = loadCollectionPull(source, destination);
+    outcome = await runCollectionPull(
+      plan,
+      options,
+      remotePullSingleProblemAction
+    );
+  } catch (error) {
+    outcome = {
+      schemaVersion: 1,
+      polymanVersion: readPolymanVersion(),
+      command: 'remote pull',
+      scope: path.basename(manifest) === 'Group.json' ? 'group' : 'problemset',
+      path: path.dirname(manifest),
+      destination: path.resolve(destination),
+      name: path.basename(path.dirname(manifest)),
+      ok: false,
+      exitCode: exitCodeFor(error),
+      durationMs: 0,
+      errors: [error instanceof Error ? error.message : String(error)],
+      summary: { total: 0, succeeded: 0, failed: 0 },
+      problems: [],
+    };
+    if (options.json)
+      writeAllSync(process.stdout.fd, JSON.stringify(outcome, null, 2) + '\n');
+    throw error;
+  }
+  if (options.json)
+    writeAllSync(process.stdout.fd, JSON.stringify(outcome, null, 2) + '\n');
+  else {
+    fmt.section('COLLECTION PULL SUMMARY');
+    for (const problem of outcome.problems) {
+      fmt.info(
+        `${problem.ok ? 'OK' : 'FAILED'} ${problem.id}: ${problem.name}${problem.error ? ` — ${problem.error}` : ''}`
+      );
+      if (problem.backupPath) fmt.info(`  Backup: ${problem.backupPath}`);
+    }
+    fmt.info(
+      `${outcome.summary.succeeded}/${outcome.summary.total} problems pulled`
+    );
+    for (const error of outcome.errors) fmt.error(error);
+  }
+  if (!outcome.ok)
+    throw new PolymanError(
+      'Collection pull failed; see the per-problem report',
+      outcome.exitCode === 2
+        ? 2
+        : outcome.exitCode === 3
+          ? 3
+          : outcome.exitCode === 4
+            ? 4
+            : 1
+    );
+};
+
+const remotePullSingleProblemAction = async (
   problemIdOrPath: string,
   savePath: string,
-  options?: {
-    all?: boolean;
-    solutions?: boolean;
-    checker?: boolean;
-    validator?: boolean;
-    generators?: boolean;
-    statements?: boolean;
-    tests?: string;
-    metadata?: boolean;
-    info?: boolean;
-    json?: boolean;
-  }
+  options?: RemotePullOptions
 ): Promise<void> => {
   if (options?.json) {
     report.startRemote('remote pull');
@@ -1515,7 +1667,7 @@ export const remotePullProblemAction = async (
 
     // step 7: Download test files
     if (pullTests) {
-      const testsets = options!.tests;
+      const testsets = options?.tests;
       if (!testsets) {
         defaultTestsDownloaded = await stepDownloadTests(
           stepNum++,
@@ -1697,6 +1849,7 @@ export const remoteDiffAction = async (
     report.startDiff('remote diff');
   }
   fmt.section('🔍  COMPARE PROBLEM WITH POLYGON');
+  let taskExport: PolygonExport | undefined;
 
   try {
     let stepNum = 1;
@@ -1715,12 +1868,14 @@ export const remoteDiffAction = async (
       );
     }
 
+    taskExport = preparePolygonExport(problemDir, config);
     const diff = await stepDiffProblem(
       stepNum++,
       sdk,
       config.problemId,
-      problemDir,
-      config
+      taskExport.directory,
+      taskExport.config,
+      taskExport
     );
     printDiffListing(diff);
     fmt.newLine();
@@ -1737,6 +1892,8 @@ export const remoteDiffAction = async (
     report.fail(message);
     report.finish(false, exitCodeFor(error));
     throw error;
+  } finally {
+    taskExport?.dispose();
   }
 };
 
@@ -1760,23 +1917,174 @@ export const remoteDiffAction = async (
  * await remotePushProblemAction('./my-problem');
  * // Creates new problem or updates existing one
  */
+function requiresCompilePreflight(options: RemotePushOptions): boolean {
+  if (options.dryRun) return false;
+  const selected =
+    options.solutions ||
+    options.checker ||
+    options.validator ||
+    options.generators ||
+    options.statements ||
+    options.tests ||
+    options.metadata ||
+    options.info ||
+    options.attachments;
+  return Boolean(
+    options.all ||
+    !selected ||
+    options.solutions ||
+    options.checker ||
+    options.validator ||
+    options.generators ||
+    options.tests
+  );
+}
+
+async function stageVerifiedPolygonExport(
+  directory: string,
+  options: RemotePushOptions
+): Promise<PolygonExport> {
+  const config = readJson(path.join(directory, 'Config.json')) as ConfigFile;
+  assertRemoteTaskSupported(config);
+  fmt.info(`  Local pre-push tests: ${path.basename(directory)}`);
+  const local = await verifyLocalBeforePush(directory, config);
+  if (!local.ok)
+    throw new PolymanError(
+      `Local pre-push tests failed for ${path.basename(directory)}:\n` +
+        local.checks
+          .filter(check => !check.ok)
+          .flatMap(check => check.diagnostics)
+          .join('\n'),
+      2
+    );
+  fmt.info(
+    `  Local pre-push tests passed (${local.checks.map(check => check.command).join(', ')})`
+  );
+  const plan = preparePolygonExport(directory, config, {
+    attachments: options.attachments === true,
+    generators: options.generators === true,
+  });
+  try {
+    plan.warnings.push(...inspectPolygonUpload(plan, directory));
+    const result = await verifyPolygonExport(plan);
+    if (!result.ok) {
+      const failures = result.checks
+        .filter(check => !check.ok)
+        .map(
+          check =>
+            `${check.role} ${check.name} (${check.target}, ${check.machine}): ${check.diagnostics.join('; ')}`
+        );
+      throw new PolymanError(
+        `Polygon compile preflight failed for ${path.basename(directory)}:\n` +
+          [...failures, ...result.warnings].join('\n'),
+        2
+      );
+    }
+    fmt.info(
+      `  Compile preflight: ${path.basename(directory)} (${result.coverage}, ${result.checks.length} checks)`
+    );
+    for (const warning of result.warnings) fmt.warning(warning);
+    return plan;
+  } catch (error) {
+    plan.dispose();
+    throw error;
+  }
+}
+
 export const remotePushProblemAction = async (
   problemPath: string,
-  options?: {
-    all?: boolean;
-    solutions?: boolean;
-    checker?: boolean;
-    validator?: boolean;
-    generators?: boolean;
-    statements?: boolean;
-    tests?: boolean;
-    metadata?: boolean;
-    info?: boolean;
-    yes?: boolean;
-    name?: string;
-    dryRun?: boolean;
-    json?: boolean;
+  options: RemotePushOptions = {}
+): Promise<void> => {
+  parseBatchSize(options.batchSize);
+  const manifest = problemsetManifest(problemPath);
+  if (!manifest) return remotePushSingleProblemAction(problemPath, options);
+  if (options.json) fmt.setOutput('stderr');
+  let outcome: ProblemsetPushReport;
+  const staged = new Map<string, PolygonExport>();
+  try {
+    const plan = loadProblemsetRemote(manifest);
+    if (requiresCompilePreflight(options)) {
+      const failures: string[] = [];
+      for (const [index, problem] of plan.problems.entries()) {
+        const tag = [
+          'VERIFY',
+          `${index + 1}/${plan.problems.length}`,
+          problem.id,
+        ];
+        remoteProgress('push', tag, 'START');
+        try {
+          staged.set(
+            problem.path,
+            await stageVerifiedPolygonExport(problem.path, options)
+          );
+          remoteProgress('push', tag, 'OK');
+        } catch (error) {
+          remoteProgress('push', tag, 'FAILED');
+          failures.push(
+            `${problem.id}: ${error instanceof Error ? error.message : String(error)}`
+          );
+        }
+      }
+      if (failures.length)
+        throw new PolymanError(
+          `Polygon compile preflight failed; no problems were uploaded:\n${failures.join('\n')}`,
+          2
+        );
+    }
+    outcome = await runProblemsetPush(plan, options, (directory, selected) =>
+      remotePushSingleProblemAction(directory, selected, staged.get(directory))
+    );
+  } catch (error) {
+    outcome = {
+      schemaVersion: 1,
+      polymanVersion: readPolymanVersion(),
+      ok: false,
+      command: 'remote push',
+      scope: 'problemset',
+      path: path.dirname(manifest),
+      name: path.basename(path.dirname(manifest)),
+      dryRun: options.dryRun === true,
+      exitCode: exitCodeFor(error),
+      durationMs: 0,
+      errors: [error instanceof Error ? error.message : String(error)],
+      summary: { total: 0, succeeded: 0, failed: 0 },
+      problems: [],
+    };
+    if (options.json)
+      writeAllSync(process.stdout.fd, JSON.stringify(outcome, null, 2) + '\n');
+    throw error;
+  } finally {
+    for (const plan of staged.values()) plan.dispose();
   }
+  if (options.json)
+    writeAllSync(process.stdout.fd, JSON.stringify(outcome, null, 2) + '\n');
+  else {
+    fmt.section('PROBLEMSET PUSH SUMMARY');
+    for (const result of outcome.problems)
+      fmt.info(
+        `${result.ok ? 'OK' : 'FAILED'} ${result.id}: ${result.name}${result.problemId ? ` (Polygon ${result.problemId})` : ''}${result.error ? ` — ${result.error}` : ''}`
+      );
+    fmt.info(
+      `${outcome.summary.succeeded}/${outcome.summary.total} problems succeeded`
+    );
+  }
+  if (!outcome.ok)
+    throw new PolymanError(
+      `${outcome.summary.failed} problem(s) failed to push; successful problems retain their Polygon IDs`,
+      outcome.exitCode === 2
+        ? 2
+        : outcome.exitCode === 3
+          ? 3
+          : outcome.exitCode === 4
+            ? 4
+            : 1
+    );
+};
+
+const remotePushSingleProblemAction = async (
+  problemPath: string,
+  options?: RemotePushOptions,
+  staged?: PolygonExport
 ): Promise<void> => {
   if (options?.json) {
     if (options.dryRun) {
@@ -1789,9 +2097,19 @@ export const remotePushProblemAction = async (
 
   const failures: string[] = [];
   let pushedProblemId: number;
+  let taskExport: PolygonExport | undefined;
+  let pushCache: PushCache | undefined;
 
   try {
     let stepNum = 1;
+
+    // Compile the exact upload snapshot before credentials or network actions.
+    if (staged) taskExport = staged;
+    else if (requiresCompilePreflight(options ?? {}))
+      taskExport = await stageVerifiedPolygonExport(
+        path.resolve(process.cwd(), problemPath),
+        options ?? {}
+      );
 
     // Determine what to push
     const hasSpecificOptions =
@@ -1803,13 +2121,14 @@ export const remotePushProblemAction = async (
         options.statements ||
         options.tests ||
         options.metadata ||
-        options.info);
+        options.info ||
+        options.attachments);
 
     const pushAll = !hasSpecificOptions || options?.all;
     const pushSolutions = pushAll || options?.solutions;
     const pushChecker = pushAll || options?.checker;
     const pushValidator = pushAll || options?.validator;
-    const pushGenerators = pushAll || options?.generators;
+    const pushGenerators = options?.generators === true;
     const pushStatements = pushAll || options?.statements;
     const pushTests = pushAll || options?.tests;
     const pushMetadata = pushAll || options?.metadata;
@@ -1823,7 +2142,26 @@ export const remotePushProblemAction = async (
 
     // step 3: Read Config.json
     const problemDir = path.resolve(process.cwd(), problemPath);
-    const config = stepReadConfig(stepNum++, problemDir);
+    const originalConfig = stepReadConfig(stepNum++, problemDir);
+    assertRemoteTaskSupported(originalConfig);
+    taskExport ??= preparePolygonExport(problemDir, originalConfig, {
+      attachments: options?.attachments === true,
+      generators: options?.generators === true,
+    });
+    if (pushTests || pushChecker)
+      taskExport.warnings = [
+        ...new Set([
+          ...taskExport.warnings,
+          ...inspectPolygonUpload(taskExport, problemDir),
+        ]),
+      ];
+    const config = taskExport.config;
+    const uploadDir = taskExport.directory;
+    const nonstandard = taskType(originalConfig) !== 'standard';
+    for (const warning of taskExport.warnings) {
+      fmt.warning(warning);
+      report.addWarning(warning);
+    }
 
     // --dry-run: compare and stop. A real push creates a problem on Polygon
     // and wipes testsets here, so the dry run must return before any of that.
@@ -1851,8 +2189,9 @@ export const remotePushProblemAction = async (
         stepNum++,
         sdk,
         config.problemId,
-        problemDir,
-        config
+        uploadDir,
+        config,
+        taskExport
       );
       printDiffListing(diff);
       if (!pushAll) {
@@ -1865,6 +2204,7 @@ export const remotePushProblemAction = async (
           pushTests && 'tests',
           pushMetadata && 'metadata',
           pushInfo && 'info',
+          options?.attachments && 'attachments',
         ].filter(Boolean);
         fmt.info(
           `  ${fmt.infoIcon()} This command would push only: ${fmt.highlight(
@@ -1900,7 +2240,11 @@ export const remotePushProblemAction = async (
       const problemName = await stepGetValidProblemName(
         stepNum++,
         sdk,
-        config.name,
+        polygonNameFromEnglish(
+          config.statements?.['thai']?.name ??
+            config.statements?.['english']?.name,
+          config.name
+        ),
         { explicitName: options?.name }
       );
 
@@ -1911,28 +2255,65 @@ export const remotePushProblemAction = async (
       stepUpdateConfigWithProblemId(
         stepNum++,
         problemDir,
-        config,
+        originalConfig,
         problemId,
         problemName
       );
       fmt.newLine();
     }
 
+    pushCache = await PushCache.open(
+      problemDir,
+      credentials.apiKey,
+      problemId,
+      () => readPushCheckpoint(sdk, problemId),
+      options?.force === true
+    );
+    const upload = async (component: string, work: () => Promise<void>) => {
+      const prior = failures.length;
+      await pushCache!.run(
+        component,
+        pushFingerprint(component, taskExport!),
+        work,
+        () =>
+          failures.length === prior &&
+          (component !== 'tests' || !nonstandard || failures.length === 0)
+      );
+    };
+    remoteProgress('push', `#${problemId}`, 'START', config.name);
+
     // step 5: Update problem information
     if (pushInfo) {
-      await stepUpdateProblemInfo(stepNum++, sdk, problemId, config);
+      await upload('info', () =>
+        stepUpdateProblemInfo(stepNum++, sdk, problemId, config)
+      );
     }
+
+    if (
+      nonstandard &&
+      (pushInfo ||
+        pushSolutions ||
+        pushChecker ||
+        pushValidator ||
+        pushGenerators ||
+        pushTests)
+    )
+      await upload('support', () =>
+        uploadPolygonTaskSupport(sdk, problemId, taskExport!)
+      );
 
     // step 6: Upload solutions
     if (pushSolutions) {
       if (config.solutions && config.solutions.length > 0) {
-        await stepUploadSolutions(
-          stepNum++,
-          sdk,
-          problemId,
-          problemDir,
-          config,
-          failures
+        await upload('solutions', () =>
+          stepUploadSolutions(
+            stepNum++,
+            sdk,
+            problemId,
+            uploadDir,
+            config,
+            failures
+          )
         );
       } else if (!pushAll) {
         fmt.error(`   ${fmt.cross()} Solutions not found in Config.json`);
@@ -1944,13 +2325,15 @@ export const remotePushProblemAction = async (
     // step 7: Upload checker
     if (pushChecker) {
       if (config.checker) {
-        await stepUploadChecker(
-          stepNum++,
-          sdk,
-          problemId,
-          problemDir,
-          config,
-          failures
+        await upload('checker', () =>
+          stepUploadChecker(
+            stepNum++,
+            sdk,
+            problemId,
+            uploadDir,
+            config,
+            failures
+          )
         );
       } else if (!pushAll) {
         fmt.error(`   ${fmt.cross()} Checker not found in Config.json`);
@@ -1962,13 +2345,15 @@ export const remotePushProblemAction = async (
     // step 8: Upload validator
     if (pushValidator) {
       if (config.validator) {
-        await stepUploadValidator(
-          stepNum++,
-          sdk,
-          problemId,
-          problemDir,
-          config,
-          failures
+        await upload('validator', () =>
+          stepUploadValidator(
+            stepNum++,
+            sdk,
+            problemId,
+            uploadDir,
+            config,
+            failures
+          )
         );
       } else if (!pushAll) {
         fmt.error(`   ${fmt.cross()} Validator not found in Config.json`);
@@ -1980,13 +2365,15 @@ export const remotePushProblemAction = async (
     // step 9: Upload generators
     if (pushGenerators) {
       if (config.generators && config.generators.length > 0) {
-        await stepUploadGenerators(
-          stepNum++,
-          sdk,
-          problemId,
-          problemDir,
-          config,
-          failures
+        await upload('generators', () =>
+          stepUploadGenerators(
+            stepNum++,
+            sdk,
+            problemId,
+            uploadDir,
+            config,
+            failures
+          )
         );
       } else if (!pushAll) {
         fmt.error(`   ${fmt.cross()}  Generators not found in Config.json`);
@@ -1998,13 +2385,15 @@ export const remotePushProblemAction = async (
     // step 10: Upload statements
     if (pushStatements) {
       if (config.statements) {
-        await stepUploadStatements(
-          stepNum++,
-          sdk,
-          problemId,
-          problemDir,
-          config,
-          failures
+        await upload('statements', () =>
+          stepUploadStatements(
+            stepNum++,
+            sdk,
+            problemId,
+            uploadDir,
+            config,
+            failures
+          )
         );
       } else if (!pushAll) {
         fmt.error(`   ${fmt.cross()}  Statements not found in Config.json`);
@@ -2015,20 +2404,26 @@ export const remotePushProblemAction = async (
 
     // step 11: Upload metadata
     if (pushMetadata) {
-      await stepUploadMetadata(stepNum++, sdk, problemId, config, failures);
+      await upload('metadata', () =>
+        stepUploadMetadata(stepNum++, sdk, problemId, config, failures)
+      );
     }
 
     // step 12: Upload testsets and tests
     if (pushTests) {
       if (config.testsets && config.testsets.length > 0) {
-        await stepUploadTestsets(
-          stepNum++,
-          sdk,
-          problemId,
-          problemDir,
-          config,
-          failures
-        );
+        await upload('tests', async () => {
+          await stepUploadTestsets(
+            stepNum++,
+            sdk,
+            problemId,
+            uploadDir,
+            config,
+            failures
+          );
+          if (nonstandard && failures.length === 0)
+            await uploadPolygonTaskScoring(sdk, problemId, taskExport!);
+        });
       } else if (!pushAll) {
         fmt.error(`${fmt.cross()}  Testsets not found in Config.json`);
       } else {
@@ -2036,6 +2431,10 @@ export const remotePushProblemAction = async (
       }
     }
 
+    if (options?.attachments && failures.length === 0)
+      await upload('attachments', () =>
+        uploadPolygonTaskMaterials(sdk, problemId, taskExport!)
+      );
     pushedProblemId = problemId;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -2043,6 +2442,9 @@ export const remotePushProblemAction = async (
     report.fail(message);
     report.finish(false, exitCodeFor(error));
     throw error;
+  } finally {
+    await pushCache?.finish();
+    taskExport?.dispose();
   }
 
   fmt.newLine();
@@ -2198,6 +2600,82 @@ export const remoteCommitProblemAction = async (
   commitMessage: string,
   options: { json?: boolean } = {}
 ): Promise<void> => {
+  const manifest = /^\d+$/.test(problemIdOrPath)
+    ? undefined
+    : problemsetManifest(problemIdOrPath);
+  if (!manifest)
+    return remoteCommitSingleProblemAction(
+      problemIdOrPath,
+      commitMessage,
+      options
+    );
+  if (options.json) fmt.setOutput('stderr');
+  let outcome: ProblemsetCommitReport;
+  try {
+    const plan = loadProblemsetRemote(manifest, 'commit');
+    outcome = await runProblemsetCommit(
+      plan,
+      commitMessage,
+      (target, message, selected) =>
+        remoteCommitSingleProblemAction(
+          target,
+          message,
+          selected,
+          plan.problems.find(problem => String(problem.problemId) === target)
+            ?.path
+        )
+    );
+  } catch (error) {
+    outcome = {
+      schemaVersion: 1,
+      polymanVersion: readPolymanVersion(),
+      ok: false,
+      command: 'remote commit',
+      scope: 'problemset',
+      path: path.dirname(manifest),
+      name: path.basename(path.dirname(manifest)),
+      message: commitMessage,
+      exitCode: exitCodeFor(error),
+      durationMs: 0,
+      errors: [error instanceof Error ? error.message : String(error)],
+      summary: { total: 0, succeeded: 0, failed: 0 },
+      problems: [],
+    };
+    if (options.json)
+      writeAllSync(process.stdout.fd, JSON.stringify(outcome, null, 2) + '\n');
+    throw error;
+  }
+  if (options.json)
+    writeAllSync(process.stdout.fd, JSON.stringify(outcome, null, 2) + '\n');
+  else {
+    fmt.section('PROBLEMSET COMMIT SUMMARY');
+    for (const result of outcome.problems)
+      fmt.info(
+        `${result.ok ? 'OK' : 'FAILED'} ${result.id}: ${result.name} (Polygon ${result.problemId})${result.error ? ` — ${result.error}` : ''}`
+      );
+    fmt.info(
+      `${outcome.summary.succeeded}/${outcome.summary.total} problems succeeded`
+    );
+  }
+  if (!outcome.ok)
+    throw new PolymanError(
+      `${outcome.summary.failed} problem(s) failed to commit; see the problemset summary`,
+      outcome.exitCode === 2
+        ? 2
+        : outcome.exitCode === 3
+          ? 3
+          : outcome.exitCode === 4
+            ? 4
+            : 1
+    );
+};
+
+const remoteCommitSingleProblemAction = async (
+  problemIdOrPath: string,
+  commitMessage: string,
+  options: { json?: boolean } = {},
+  cacheDirectory?: string
+): Promise<void> => {
   if (options.json) {
     report.startRemote('remote commit');
   }
@@ -2215,14 +2693,30 @@ export const remoteCommitProblemAction = async (
     // step 3: Get problem ID
     const problemId = stepGetProblemId(stepNum++, problemIdOrPath);
 
+    remoteProgress('commit', `#${problemId}`, 'START');
     // step 4: Commit changes
     await stepCommitChanges(stepNum++, sdk, problemId, commitMessage);
+
+    const local =
+      cacheDirectory ??
+      (/^\d+$/.test(problemIdOrPath)
+        ? undefined
+        : path.resolve(problemIdOrPath));
+    if (local)
+      await refreshPushCacheCheckpoint(
+        local,
+        credentials.apiKey,
+        problemId,
+        () => readPushCheckpoint(sdk, problemId)
+      );
+    remoteProgress('commit', `#${problemId}`, 'OK');
 
     // Final success message
     fmt.successBox('CHANGES COMMITTED SUCCESSFULLY!');
     report.finish(true);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    remoteProgress('commit', 'PROBLEM', 'FAILED', problemIdOrPath);
     fmt.errorBox('FAILED TO COMMIT CHANGES!');
     report.fail(message);
     report.finish(false, exitCodeFor(error));
@@ -2231,9 +2725,8 @@ export const remoteCommitProblemAction = async (
 };
 
 /**
- * Builds and downloads problem package from Polygon.
- * Package types: 'standard' (for contests) or 'full' (complete problem data).
- * Downloaded package is saved to current directory.
+ * Builds verified packages on Polygon for a problem or complete problemset.
+ * Package types: standard, full, linux and windows. Files are not downloaded.
  *
  * @param {string} problemIdOrPath - Problem ID or path to directory with Config.json
  * @param {string} packageType - Package type: 'standard', 'full', 'linux', 'windows'
@@ -2257,10 +2750,85 @@ export const remotePackageProblemAction = async (
   packageType: string,
   options: { json?: boolean } = {}
 ): Promise<void> => {
+  const manifest = /^\d+$/.test(problemIdOrPath)
+    ? undefined
+    : problemsetManifest(problemIdOrPath);
+  if (!manifest)
+    return remotePackageSingleProblemAction(
+      problemIdOrPath,
+      packageType,
+      options
+    );
+  if (options.json) fmt.setOutput('stderr');
+  let outcome: ProblemsetPackageReport;
+  try {
+    const plan = loadProblemsetRemote(manifest, 'package');
+    stepValidatePackageType(1, packageType);
+    const credentials = stepReadCredentials(2);
+    outcome = await runProblemsetPackage(
+      plan,
+      packageType,
+      (target, type) => {
+        // Each job has its own request queue, so a slow problem cannot block others.
+        const sdk = stepInitializeSDK(3, credentials);
+        return stepBuildPackage(4, sdk, Number(target), type);
+      },
+      [credentials.apiKey, credentials.secret]
+    );
+  } catch (error) {
+    outcome = {
+      schemaVersion: 1,
+      polymanVersion: readPolymanVersion(),
+      ok: false,
+      command: 'remote package',
+      scope: 'problemset',
+      path: path.dirname(manifest),
+      name: path.basename(path.dirname(manifest)),
+      packageType,
+      exitCode: exitCodeFor(error),
+      durationMs: 0,
+      errors: [error instanceof Error ? error.message : String(error)],
+      summary: { total: 0, succeeded: 0, failed: 0 },
+      problems: [],
+    };
+    if (options.json)
+      writeAllSync(process.stdout.fd, JSON.stringify(outcome, null, 2) + '\n');
+    throw error;
+  }
+  if (options.json)
+    writeAllSync(process.stdout.fd, JSON.stringify(outcome, null, 2) + '\n');
+  else {
+    fmt.section('PROBLEMSET PACKAGE SUMMARY');
+    for (const result of outcome.problems)
+      fmt.info(
+        `${result.ok ? 'OK' : 'FAILED'} ${result.id}: ${result.name} (Polygon ${result.problemId})${result.packageId ? ` — Package ${result.packageId}` : ''}${result.error ? ` — ${result.error}` : ''}`
+      );
+    fmt.info(
+      `${outcome.summary.succeeded}/${outcome.summary.total} problems succeeded`
+    );
+  }
+  if (!outcome.ok)
+    throw new PolymanError(
+      `${outcome.summary.failed} problem(s) failed to package; see the problemset summary`,
+      outcome.exitCode === 2
+        ? 2
+        : outcome.exitCode === 3
+          ? 3
+          : outcome.exitCode === 4
+            ? 4
+            : 1
+    );
+};
+
+const remotePackageSingleProblemAction = async (
+  problemIdOrPath: string,
+  packageType: string,
+  options: { json?: boolean } = {}
+): Promise<void> => {
   if (options.json) {
     report.startRemote('remote package');
   }
-  fmt.section('📦 BUILD AND DOWNLOAD PACKAGE');
+  fmt.section('📦 BUILD PACKAGE');
 
   try {
     let stepNum = 1;
@@ -2277,6 +2845,8 @@ export const remotePackageProblemAction = async (
     // step 4: Validate package type
     stepValidatePackageType(stepNum++, packageType);
 
+    remoteProgress('package', `#${problemId}`, 'START');
+
     // step 5: Build package and wait for completion
     const packageInfo = await stepBuildPackage(
       stepNum++,
@@ -2285,14 +2855,23 @@ export const remotePackageProblemAction = async (
       packageType
     );
 
+    report.addAction({
+      component: 'package',
+      name: String(packageInfo.id),
+      action: 'ready',
+      ok: packageInfo.state === 'READY',
+    });
+    remoteProgress(
+      'package',
+      `#${problemId}`,
+      packageInfo.state === 'READY' ? 'OK' : 'FAILED'
+    );
+    if (packageInfo.state !== 'READY')
+      throw new PolymanError(`Package build failed: ${packageInfo.comment}`, 4);
     fmt.newLine();
     // Final success message
 
-    if (packageInfo.state === 'FAILED') {
-      fmt.errorBox('PACKAGE BUILD FAILED!');
-    } else {
-      fmt.successBox('PACKAGE BUILT SUCCESSFULLY!');
-    }
+    fmt.successBox('PACKAGE BUILT SUCCESSFULLY!');
     fmt.info(
       `  ${fmt.infoIcon()} Package ID: ${fmt.highlight(packageInfo.id.toString())}`
     );

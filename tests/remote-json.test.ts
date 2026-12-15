@@ -27,6 +27,21 @@ const SECRET = 'secret9876543210fedcba';
 
 const sdk: Record<string, Mock<(...args: never[]) => unknown>> = {};
 
+// Compile behavior is covered by task-export-preflight and push-compile-gate tests.
+// These transport/report fixtures intentionally omit buildable validators; their
+// writeSync spy also suppresses source-file writes made during staging.
+vi.mock('../src/helpers/remote/local-verification', () => ({
+  verifyLocalBeforePush: vi.fn().mockResolvedValue({ ok: true, checks: [] }),
+}));
+vi.mock('../src/helpers/remote/task-export-preflight', () => ({
+  verifyPolygonExport: vi.fn().mockResolvedValue({
+    ok: true,
+    coverage: 'native-only',
+    warnings: [],
+    checks: [],
+  }),
+}));
+
 vi.mock('../src/polygon', () => ({
   PolygonSDK: vi.fn(function () {
     return sdk;
@@ -396,6 +411,23 @@ describe('remote commands with --json', () => {
   });
 
   describe('remote pull', () => {
+    it.each([true, false])(
+      'preserves the duplicate-input policy when pulling: %s',
+      async flag => {
+        const info = (await sdk['getProblemInfo']()) as Record<string, unknown>;
+        sdk['getProblemInfo'].mockResolvedValue({
+          ...info,
+          skipDuplicatedTestsValidation: flag,
+        });
+        const out = path.join(tmp, 'pulled-policy');
+        await actions.remotePullProblemAction('7', out, { json: true });
+        const config = JSON.parse(
+          fs.readFileSync(path.join(out, 'Config.json'), 'utf8')
+        ) as ConfigFile;
+        expect(config.skipDuplicatedTestsValidation).toBe(flag);
+      }
+    );
+
     it('lists the downloaded files and the testsets that failed', async () => {
       const out = path.join(tmp, 'pulled');
 

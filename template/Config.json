@@ -2,34 +2,23 @@
   "$schema": "./Config.schema.json",
   "name": "my-problem-template",
   "description": "A template for creating a problem on Codeforces Polygon.",
-
   "timeLimit": 1000,
   "memoryLimit": 256,
   "inputFile": "stdin",
   "outputFile": "stdout",
   "interactive": false,
-
-  "tags": ["implementation", "math"],
-
+  "skipDuplicatedTestsValidation": false,
+  "taskType": "standard",
+  "tags": [
+    "implementation",
+    "math"
+  ],
   "statements": {
-    "english": {
+    "thai": {
       "encoding": "UTF-8",
-      "name": "My Problem Template",
-      "legend": "./statements/english/legend.tex",
-      "input": "./statements/english/input-format.tex",
-      "output": "./statements/english/output-format.tex",
-      "notes": "./statements/english/notes.tex"
-    },
-    "russian": {
-      "encoding": "UTF-8",
-      "name": "Шаблон моей проблемы",
-      "legend": "./statements/russian/legend.tex",
-      "input": "./statements/russian/input-format.tex",
-      "output": "./statements/russian/output-format.tex",
-      "notes": "./statements/russian/notes.tex"
+      "name": "My Problem Template"
     }
   },
-
   "solutions": [
     {
       "name": "main",
@@ -50,27 +39,23 @@
       "sourceType": "python.3"
     }
   ],
-
   "generators": [
     {
       "name": "gen-random",
       "source": "./generators/gen.cpp"
     }
   ],
-
   "checker": {
     "name": "custom_checker",
     "source": "./checker/chk.cpp",
     "testsFilePath": "./checker/checker_tests.json",
     "isStandard": false
   },
-
   "validator": {
     "name": "validator",
     "source": "./validator/val.cpp",
     "testsFilePath": "./validator/validator_tests.json"
   },
-
   "testsets": [
     {
       "name": "tests",
@@ -82,14 +67,19 @@
           "input": "./manual/tests/m-01-sample.in",
           "index": 1,
           "group": "samples",
-          "useInStatements": true
+          "useInStatements": false
         }
       ],
       "groupsEnabled": true,
       "groups": [
-        { "name": "samples" },
-        { "name": "main" }
+        {
+          "name": "samples"
+        },
+        {
+          "name": "main"
+        }
       ]
     }
-  ]
+  ],
+  "removeEnglishStatement": true
 }

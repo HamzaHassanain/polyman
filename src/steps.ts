@@ -116,6 +116,7 @@ import {
 import path from 'path';
 import fs from 'fs';
 import type ConfigFile from './types';
+import type { PolygonExport } from './helpers/remote/task-export';
 import type { LocalTestset, LocalSolution } from './types';
 
 // ============================================================================
@@ -215,6 +216,7 @@ export async function stepCompileValidator(
   config: ConfigFile
 ): Promise<void> {
   fmt.step(stepNum, 'Compiling Validator');
+  ensureValidatorExists(config.validator);
   await compileValidator(config.validator);
   fmt.stepComplete('Validator compiled');
 }
@@ -224,6 +226,7 @@ export async function stepValidateAllTestsets(
   config: ConfigFile
 ): Promise<void> {
   fmt.step(stepNum, 'Validating All Testsets');
+  ensureValidatorExists(config.validator);
   await validateAllTestsets(config.validator, config.testsets!);
   fmt.stepComplete('All testsets validated');
 }
@@ -235,6 +238,7 @@ export async function stepValidateSingleTest(
   testIndex: number
 ): Promise<void> {
   fmt.step(stepNum, `Validating Test ${testIndex}`);
+  ensureValidatorExists(config.validator);
   await validateSingleTest(config.validator, testsetName, testIndex);
   fmt.stepComplete(`Test ${testIndex} validated`);
 }
@@ -246,6 +250,7 @@ export async function stepValidateGroup(
   groupName: string
 ): Promise<void> {
   fmt.step(stepNum, `Validating Group '${groupName}'`);
+  ensureValidatorExists(config.validator);
   await validateGroup(config.validator, testset, groupName);
   fmt.stepComplete(`Group '${groupName}' validated`);
 }
@@ -256,6 +261,7 @@ export async function stepValidateTestset(
   testsetName: string
 ): Promise<void> {
   fmt.step(stepNum, 'Validating Tests');
+  ensureValidatorExists(config.validator);
   await validateTestset(config.validator, testsetName);
   fmt.stepComplete('Tests validated');
 }
@@ -553,13 +559,14 @@ export async function stepGenerateTestsForVerification(
   config: ConfigFile
 ): Promise<void> {
   fmt.step(stepNum, 'Generating Tests');
+  const generators = config.generators ?? [];
   fmt.info(
-    `  ${fmt.infoIcon()} Found ${fmt.highlight(config.generators!.length.toString())} generator(s)`
+    `  ${fmt.infoIcon()} Found ${fmt.highlight(generators.length.toString())} generator(s)`
   );
   fmt.info(
     `  ${fmt.infoIcon()} Found ${fmt.highlight(config.testsets!.length.toString())} testset(s)`
   );
-  await generateAllTestsets(config.testsets!, config.generators!);
+  await generateAllTestsets(config.testsets!, generators);
   fmt.stepComplete('All tests generated successfully');
 }
 
@@ -574,6 +581,7 @@ export async function stepValidateGeneratedTests(
   config: ConfigFile
 ): Promise<void> {
   fmt.step(stepNum, 'Validating Generated Tests');
+  ensureValidatorExists(config.validator);
   await validateAllTestsets(config.validator, config.testsets!);
   fmt.stepComplete('All generated tests are valid');
 }
@@ -645,6 +653,7 @@ export async function stepVerifySolutionsAgainstMainCorrect(
       `    ${fmt.dim('→')} Checking ${fmt.highlight(solution.name)} ${fmt.dim(`(${solution.tag})`)}`
     );
     try {
+      ensureCheckerExists(config.checker);
       await startTheComparisonProcess(
         config.checker,
         mainSolution,
@@ -1275,6 +1284,9 @@ export async function stepDownloadProblemFilesAndSetUpConfig(
     inputFile: info.inputFile,
     outputFile: info.outputFile,
     interactive: info.interactive,
+    ...(info.skipDuplicatedTestsValidation !== undefined
+      ? { skipDuplicatedTestsValidation: info.skipDuplicatedTestsValidation }
+      : {}),
     statements: statementsResult.config,
     solutions: solutionsResult.data,
     checker: checkerResult.data,
@@ -1558,11 +1570,18 @@ export async function stepDiffProblem(
   sdk: PolygonSDK,
   problemId: number,
   problemDir: string,
-  config: ConfigFile
+  config: ConfigFile,
+  taskExport?: PolygonExport
 ): Promise<ProblemDiff> {
   fmt.step(stepNum, 'Comparing With Polygon');
 
-  const diff = await diffProblem(sdk, problemId, problemDir, config);
+  const diff = await diffProblem(
+    sdk,
+    problemId,
+    problemDir,
+    config,
+    taskExport
+  );
   for (const component of diff.components) {
     report.addDiffComponent(component);
   }
@@ -1751,6 +1770,8 @@ export async function stepUploadChecker(
   failures: string[] = []
 ): Promise<void> {
   fmt.step(stepNum, 'Uploading Checker');
+  const checker = config.checker;
+  ensureCheckerExists(checker);
   const failuresBefore = failures.length;
 
   const count = await uploadChecker(
@@ -1762,7 +1783,7 @@ export async function stepUploadChecker(
   ).catch((error: unknown) => {
     report.addAction({
       component: 'checker',
-      name: config.checker.name,
+      name: checker.name,
       action: 'upload',
       ok: false,
       error: errorText(error),
@@ -1776,11 +1797,11 @@ export async function stepUploadChecker(
     );
   }
   completeUploadStep(
-    config.checker.isStandard ? 'Standard Checker Updated' : 'Checker uploaded',
+    checker.isStandard ? 'Standard Checker Updated' : 'Checker uploaded',
     failures,
     failuresBefore,
     'checker',
-    [config.checker.name]
+    [checker.name]
   );
 }
 

@@ -19,6 +19,24 @@ import type { LocalSolution } from '../src/types';
 import fs from 'fs';
 import path from 'path';
 
+// These orchestration tests mock all filesystem/steps. Actual staged builds and
+// the before-network compile gate have separate real-filesystem regression tests.
+vi.mock('../src/helpers/remote/local-verification', () => ({
+  verifyLocalBeforePush: vi.fn().mockResolvedValue({ ok: true, checks: [] }),
+}));
+vi.mock('../src/helpers/remote/task-export-preflight', () => ({
+  verifyPolygonExport: vi.fn().mockResolvedValue({
+    ok: true,
+    coverage: 'native-only',
+    warnings: [],
+    checks: [],
+  }),
+}));
+vi.mock('../src/authoring/files', async original => ({
+  ...(await original<typeof import('../src/authoring/files')>()),
+  readJson: () => steps.stepReadConfig(0, '/mock/cwd/prob'),
+}));
+
 vi.mock('../src/steps');
 vi.mock('../src/helpers/utils');
 vi.mock('../src/helpers/testset');
@@ -67,6 +85,7 @@ describe('actions.ts', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(testset.getResolvedTests).mockReturnValue([]);
     vi.spyOn(process, 'exit').mockImplementation((() => {}) as any);
     vi.spyOn(process, 'cwd').mockReturnValue('/mock/cwd');
     vi.mocked(utils.isNumeric).mockImplementation((s: string) =>
@@ -1704,6 +1723,21 @@ describe('actions.ts', () => {
   });
 
   describe('remotePushProblemAction', () => {
+    it('rejects invalid task configuration before creating or mutating a Polygon problem', async () => {
+      vi.mocked(steps.stepReadConfig).mockReturnValue({
+        name: 'local',
+        taskType: 'output-only',
+        interactive: false,
+      } as ConfigFile);
+      await expect(
+        actions.remotePushProblemAction('./local', { yes: true })
+      ).rejects.toThrow(/Invalid task configuration/);
+      expect(steps.stepCreateProblemOnPolygon).not.toHaveBeenCalled();
+      expect(steps.stepUpdateProblemInfo).not.toHaveBeenCalled();
+      expect(steps.stepUploadSolutions).not.toHaveBeenCalled();
+      expect(steps.stepUploadTestsets).not.toHaveBeenCalled();
+    });
+
     beforeEach(() => {
       vi.mocked(steps.stepReadCredentials).mockReturnValue({} as any);
       vi.mocked(steps.stepInitializeSDK).mockReturnValue({} as any);
@@ -1759,7 +1793,7 @@ describe('actions.ts', () => {
       expect(steps.stepUploadSolutions).toHaveBeenCalled();
       expect(steps.stepUploadChecker).toHaveBeenCalled();
       expect(steps.stepUploadValidator).toHaveBeenCalled();
-      expect(steps.stepUploadGenerators).toHaveBeenCalled();
+      expect(steps.stepUploadGenerators).not.toHaveBeenCalled();
       expect(steps.stepUploadStatements).toHaveBeenCalled();
       expect(steps.stepUploadMetadata).toHaveBeenCalled();
       expect(steps.stepUploadTestsets).toHaveBeenCalled();
@@ -1824,7 +1858,10 @@ describe('actions.ts', () => {
 
     it('should pass the same failures list to every upload step', async () => {
       vi.mocked(steps.stepReadConfig).mockReturnValue(fullConfig());
-      await actions.remotePushProblemAction('./prob');
+      await actions.remotePushProblemAction('./prob', {
+        all: true,
+        generators: true,
+      });
       const lists = uploadSteps.map(name => {
         const args = vi.mocked(steps[name]).mock.calls[0] as unknown[];
         return args[args.length - 1];
@@ -1841,7 +1878,12 @@ describe('actions.ts', () => {
           (args[args.length - 1] as string[]).push(`${name}: boom`);
           return Promise.resolve(1);
         }) as any);
-        const error = await failure(actions.remotePushProblemAction('./prob'));
+        const error = await failure(
+          actions.remotePushProblemAction('./prob', {
+            all: true,
+            generators: true,
+          })
+        );
         expect(exitCodeFor(error)).toBe(4);
         expect(formatter.fmt.errorBox).toHaveBeenCalledWith(
           'PUSH COMPLETED WITH ERRORS'

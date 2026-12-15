@@ -226,6 +226,30 @@ describe('sourceTypeFor', () => {
 describe('dropTemplateExamples', () => {
   beforeEach(async () => {
     await fs.cp(TEMPLATE_DIR, dir, { recursive: true });
+    // Exercise cleanup of explicitly configured legacy template content.
+    // New templates now contain Thai name metadata only.
+    const config = await readConfig();
+    config['statements'] = {
+      thai: {
+        name: 'Thai',
+        encoding: 'UTF-8',
+        legend: './statements/thai/legend.tex',
+      },
+      russian: {
+        name: 'Russian',
+        encoding: 'UTF-8',
+        legend: './statements/russian/legend.tex',
+      },
+    };
+    await fs.writeFile(path.join(dir, 'Config.json'), JSON.stringify(config));
+  });
+
+  it('retains the name-only Thai metadata supplied by new templates', async () => {
+    await fs.copyFile(TEMPLATE, path.join(dir, 'Config.json'));
+    await dropTemplateExamples(dir, TEMPLATE_DIR);
+    expect((await readConfig())['statements']).toEqual({
+      thai: { name: 'My Problem Template', encoding: 'UTF-8' },
+    });
   });
 
   it('removes the template examples a workflow does not replace', async () => {
@@ -233,7 +257,7 @@ describe('dropTemplateExamples', () => {
     expect(dropped).toEqual({
       solutions: ['correct2', 'tle_solution'],
       manualTests: ['./manual/tests/m-01-sample.in'],
-      statements: ['english', 'russian'],
+      statements: ['thai', 'russian'],
     });
     const config = await readConfig();
     expect((config['solutions'] as Solution[]).map(s => s.name)).toEqual([
@@ -242,6 +266,7 @@ describe('dropTemplateExamples', () => {
     const [testset] = config['testsets'] as { manualTests: unknown[] }[];
     expect(testset?.manualTests).toEqual([]);
     expect(config['statements']).toEqual({});
+    expect(config['removeEnglishStatement']).toBeUndefined();
     // The files stay on disk.
     await fs.access(path.join(dir, 'solutions', 'acc2.java'));
 
@@ -264,7 +289,7 @@ describe('dropTemplateExamples', () => {
       '1\n'
     );
     await fs.appendFile(
-      path.join(dir, 'statements', 'english', 'legend.tex'),
+      path.join(dir, 'statements', 'thai', 'legend.tex'),
       'More.\n'
     );
     const dropped = await dropTemplateExamples(dir, TEMPLATE_DIR);
@@ -278,7 +303,7 @@ describe('dropTemplateExamples', () => {
       'main',
       'correct2',
     ]);
-    expect(Object.keys(config['statements'] as object)).toEqual(['english']);
+    expect(Object.keys(config['statements'] as object)).toEqual(['thai']);
   });
 
   it('fails when Config.json is missing', async () => {

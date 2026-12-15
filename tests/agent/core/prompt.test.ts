@@ -42,8 +42,8 @@ describe('ChatPromptBuilder', () => {
     expect(p).toContain('- validator: ./validator/val.cpp');
     expect(p).toContain('Files:');
     expect(p).toContain('solutions/acc.cpp');
-    expect(p).toContain('statements/english/');
-    expect(p).not.toContain('statements/english/legend.tex');
+    expect(p).toContain('statements/thai/');
+    expect(p).not.toContain('statements/thai/legend.tex');
     expect(p).toContain('g++: g++ (Fake) 13.2.0');
     expect(p).toMatch(/polyman \d+\.\d+\.\d+/);
     expect(p).toMatch(/^- validator: /m);

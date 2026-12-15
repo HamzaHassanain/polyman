@@ -15,13 +15,13 @@ Polyman/Polygon split a problem statement into four LaTeX **fragments** per lang
 
 ```jsonc
 "statements": {
-  "english": {
+  "thai": {
     "encoding": "UTF-8",
     "name": "My Problem",
-    "legend": "./statements/english/legend.tex",
-    "input":  "./statements/english/input-format.tex",
-    "output": "./statements/english/output-format.tex",
-    "notes":  "./statements/english/notes.tex"
+    "legend": "./statements/thai/legend.tex",
+    "input":  "./statements/thai/input-format.tex",
+    "output": "./statements/thai/output-format.tex",
+    "notes":  "./statements/thai/notes.tex"
   }
 }
 ```
@@ -34,7 +34,7 @@ Per-language additional optional fields: `scoring`, `interaction`, `tutorial`. E
 2. **No solution spoilers** in `legend.tex` or `notes.tex`. Describe **what** to compute, not **how**. No "use DP", "binary search on the answer", "greedy from the right".
 3. **No constraints in `legend.tex`.** Constraints (e.g. `$1 \le n \le 10^5$`) live in `input-format.tex`, ideally as a bullet list right after the format description.
 4. **LaTeX math syntax**: `$...$` inline, `$$...$$` display. Use `\le`, `\ge`, `\cdot`, `\ldots`, `\times`. Use `\bmod`, not `mod`.
-5. **ASCII-only LaTeX. No Unicode "smart" characters in `.tex` files.** Polygon's renderer expects LaTeX commands; pasting Unicode glyphs produces warnings, weird spacing, or the literal codepoint in the rendered PDF. Translate every "smart" character to its LaTeX form, no exceptions:
+5. **Use UTF-8 Thai prose and LaTeX commands for math and typographic punctuation.** Polygon's renderer expects LaTeX commands; pasting Unicode glyphs produces warnings, weird spacing, or the literal codepoint in the rendered PDF. Use the following LaTeX forms for math and punctuation; preserve Thai and other explicitly requested language scripts:
 
    | Don't write | Write instead |
    | --- | --- |
@@ -48,7 +48,7 @@ Per-language additional optional fields: `scoring`, `interaction`, `tutorial`. E
    | `'` `'` (smart single) | `'` (straight) or `\textquoteleft` / `\textquoteright` |
    | `"` `"` (smart double) | `` `` ... '' `` (LaTeX quoting) or straight `"` |
 
-   Editors auto-correct quotes/dashes silently. After writing a fragment, search the file for any byte ≥ 0x80 (non-ASCII) and replace with the LaTeX form. Russian/Cyrillic statements are the **only** exception, and only inside the prose itself.
+   Editors auto-correct quotes/dashes silently. After writing a fragment, check mathematical symbols and smart punctuation against the table. Preserve UTF-8 Thai prose and other explicitly requested scripts; do not transliterate or strip them.
 
 6. **Use LaTeX dashes in prose, not hyphens.** A bare ASCII `-` outside math mode triggers a Polygon warning: *"It looks like you are using a hyphen '-' in section 'input' of english statement instead of a dash, prefer to use '---' as a typographic LaTeX dash"*. Rules:
    - **`---`** (em-dash) for clauses or definitions (`Print a single integer --- the sum of the array.`).
@@ -61,7 +61,7 @@ Per-language additional optional fields: `scoring`, `interaction`, `tutorial`. E
 
 ## Languages
 
-- `english/` is **required**.
+- `thai/` is the default. Remove the English statement; set `removeEnglishStatement: true`.
 - `russian/` ships in the template as an empty placeholder.
 
 ### Russian statement: delete if not asked for

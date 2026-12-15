@@ -131,6 +131,32 @@ Verify: `polyman --version`
 
 ## Quick Start
 
+### Import Overleaf groups and compile statements
+
+The fork supports **group → problemset → problem** workspaces. Put a
+`polyman-import.json` in the Overleaf project root, then:
+
+```bash
+polyman group import ./overleaf-project --target ./my-group --dry-run
+polyman group import ./overleaf-project --target ./my-group
+# Import keeps LaTeX/assets only. Compile later with your local XeLaTeX:
+polyman pdf-compile ./my-group
+```
+
+Individual `problemset import` and `problem import` commands use the same
+configuration. Imported problemsets and problems keep their original Overleaf
+folder names; manifest IDs do not rename directories. `group build`,
+`problemset build`, and `problem build` share
+the explicit PDF compiler. Problemset/group builds also gather successful PDFs
+into each set's `pdfOutput` directory (default `output/pdfs`). No custom workspace scripts or globally installed
+second copy of Polyman are needed. See [Overleaf authoring in GUIDE.md](GUIDE.md#overleaf-authoring-groups-problemsets-and-problems)
+for the configuration, update behavior, and supported statement format.
+
+Current Thai styles can use `\StyleResourcePath`, semibold/code wrappers and
+the updated section headings. Optional profile `stylesheet` overrides let you
+keep the style separate from its font/image resources. See
+[current stylesheet setup](GUIDE.md#use-the-current-thai-stylesheet).
+
 ### Create & Test a Problem
 
 ```bash
@@ -254,6 +280,27 @@ polyman completion fish > ~/.config/fish/completions/polyman.fish
 The scripts are built from the CLI's own command list, so they stay current after an upgrade: re-run the line above (or reopen the shell, for `eval`). Installing the package does not change your shell setup.
 
 ### Scripting and AI agents
+
+`polyman remote push . --all --yes` also exports C++ function graders, interactive
+managers, two-phase communication tasks and output-only answer directories/ZIPs.
+Use `--dry-run` first. Public attachments and output-only inputs stay local by default.
+Publishing them as Polygon materials requires explicit `--attachments`. Codeforces's ZIP-only submission setting is configured on the
+contest problem. See [task-mode export](GUIDE.md#push-task-modes-to-polygon).
+
+The same push command accepts a problemset folder containing `Problemset.json`.
+It pushes the listed problems in order, continues after individual failures and
+reports the whole batch. Saved child problem IDs are reused when you retry.
+Use `--dry-run --json` to review the set in one machine-readable report.
+Commit every registered member with the same message:
+
+```bash
+polyman remote commit ./my-problemset "Finalize problems"
+```
+
+A `Problemset.json` path works too. Every member needs `problemId` in its
+`Config.json`. Commits run in manifest order, continue after individual failures,
+and support `--json` for one aggregate report.
+
 
 `run` and `verify` accept `--json`: stdout then carries exactly one JSON document and all human-readable output moves to stderr, so `polyman verify --json > verify.json` is safe to parse. The exit code is unchanged. `remote push` accepts `--yes` and `--name <slug>` so a new problem can be created without a terminal; without a TTY the command fails fast instead of waiting on a prompt. `remote diff --json` lists one entry per component with a `same`/`changed`/`local-only`/`remote-only` status and a `changes` count, and `remote push --dry-run` answers the same question inside the push command without creating or uploading anything. See [GUIDE.md](GUIDE.md#full-verification) for the report shape.
 
@@ -437,3 +484,47 @@ MIT License. See [LICENSE](LICENCE) for details.
 - **testlib** by Mike Mirzayanov - Validators, generators, and checkers
 - **Codeforces** - Platform and community
 - **Contributors** - All who have helped improve Polyman
+
+Statement preparation and new templates default to Thai with the complete coded
+problem title. `removeEnglishStatement: true` removes the remote English entry
+after a successful Thai upload. Statement body/examples remain opt-in.
+
+Local attachment archives: generate `output/attachements/<EnglishName>-Attachments.zip` only
+when contestant files are required and the public folder is nonempty. Standard
+tasks default to no ZIP; other task modes default to enabled. The local
+`attachmentsRequired` boolean overrides selection. Each ZIP has its files at
+the archive root, preserving any public subdirectories. Never create one combined ZIP.
+
+
+Polygon testcase uploads are manual by default: generators run locally, and the
+verified inputs are exported as `.in` files with their existing indices, groups,
+and scores. `polyman remote push <dir> --all` keeps generator programs/scripts
+local; add `--generators` only when their upload was explicitly requested. Local
+configuration and generation recipes are preserved. A read-only preview needs
+already-generated inputs, while a real source/test push generates and verifies
+them automatically before uploading.
+
+
+`polyman problemset attachments zip "/path/to/set" --json` rebuilds the public
+per-problem ZIPs without compiling PDFs. PDF filenames use the complete coded
+English name in the sixth `\begin{problem}` argument.
+
+Public archives exclude `.out` answer files, including sample answers and
+uppercase `.OUT` variants. Keep those in private test directories. Opted-in
+Polygon attachments support `.bat` helpers alongside `.sh`; publication still
+requires `--attachments`.
+
+Use `polyman problemset output update [target] --json` to rebuild PDFs, public
+ZIPs and `output/drive-upload/` together; use `polyman problemset drive-upload
+[target] --json` to arrange existing releases only. Targets default to the
+current directory. Problems with ZIPs get a folder named with the complete
+coded English TeX name (spaces retained) containing their PDF and ZIP; other
+PDFs go directly at the Drive root. These commands operate locally. Preserve
+managed receipts and keep diagnostic logs outside output/.
+
+Push and commit now print tagged progress; JSON mode sends progress to stderr.
+Push caches successful component fingerprints under `.polyman/cache/push.json`
+without skipping local verification. Failed test replacement/scoring is retried
+as a unit. Use `polyman remote push . --all --yes --force` to bypass reuse,
+especially after uncommitted browser edits that leave Polygon's revision and
+modified flag unchanged. Attachment/generator publication remains explicit.

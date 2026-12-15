@@ -155,12 +155,12 @@ function buildConfig(validatorOverride?: LocalValidator): ConfigFile {
 
 /**
  * Build a ConfigFile-shaped object whose `validator` field is missing at
- * runtime. We model this by widening to `ConfigFile`-without-validator and
- * narrowing back, which is structurally truthful without using `any`.
+ * runtime. Validator is optional for local nonstandard task modes, so the
+ * missing field is represented directly without using `any`.
  */
 function buildConfigMissingValidator(): ConfigFile {
   const partial: Omit<ConfigFile, 'validator'> = CONFIG_BASE;
-  return partial as unknown as ConfigFile;
+  return partial;
 }
 
 /**
