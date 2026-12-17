@@ -19,6 +19,7 @@ import type {
 } from '../../types';
 import { fmt } from '../../formatter';
 import { normalizeLineEndingsFromRemoteToSystem } from './utils';
+import { testTextFromRemote } from './test-text';
 import { CPP_EXTENSIONS } from '../utils';
 import { renamePublicClass } from '../java-class';
 import { UNPRINTABLE, printable } from '../printable';
@@ -226,15 +227,9 @@ export async function downloadChecker(
         // Normalize line endings in test inputs
         const normalizedTests = checkerTests.map(test => ({
           ...test,
-          input: test.input
-            ? normalizeLineEndingsFromRemoteToSystem(test.input)
-            : test.input,
-          output: test.output
-            ? normalizeLineEndingsFromRemoteToSystem(test.output)
-            : test.output,
-          answer: test.answer
-            ? normalizeLineEndingsFromRemoteToSystem(test.answer)
-            : test.answer,
+          input: test.input ? testTextFromRemote(test.input) : test.input,
+          output: test.output ? testTextFromRemote(test.output) : test.output,
+          answer: test.answer ? testTextFromRemote(test.answer) : test.answer,
         }));
         const testsPath = path.join(
           problemDir,
@@ -344,9 +339,7 @@ export async function downloadValidator(
       // Normalize line endings in test inputs
       const normalizedTests = validatorTests.map(test => ({
         ...test,
-        input: test.input
-          ? normalizeLineEndingsFromRemoteToSystem(test.input)
-          : test.input,
+        input: test.input ? testTextFromRemote(test.input) : test.input,
       }));
       const testsPath = path.join(
         problemDir,

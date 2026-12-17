@@ -10,7 +10,7 @@ import type ConfigFile from '../../types';
 import { fmt } from '../../formatter';
 import { report } from '../../report';
 import { insideProblem, isCppSource, logError, throwError } from '../utils';
-import { normalizeLineEndingsFromSystemToRemote } from './utils';
+import { testTextToRemote } from './test-text';
 import { LocalManualTest, LocalTestset, TestOptions } from '../../types';
 import { readScriptText, toPolygonScript } from '../script-parser';
 import { getResolvedTests } from '../testset';
@@ -304,9 +304,9 @@ export async function uploadChecker(
                 await sdk.saveCheckerTest(
                   problemId,
                   index,
-                  normalizeLineEndingsFromSystemToRemote(input),
-                  normalizeLineEndingsFromSystemToRemote(output),
-                  normalizeLineEndingsFromSystemToRemote(answer),
+                  testTextToRemote(input),
+                  testTextToRemote(output),
+                  testTextToRemote(answer),
                   expectedVerdict
                 );
               } catch (error) {
@@ -391,7 +391,7 @@ export async function uploadValidator(
                   await sdk.saveValidatorTest(
                     problemId,
                     test.index ? test.index : index++,
-                    normalizeLineEndingsFromSystemToRemote(test.input),
+                    testTextToRemote(test.input),
                     validatorVerdict
                   );
                 } catch (error) {

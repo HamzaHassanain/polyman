@@ -193,6 +193,9 @@ function stressIndicesParam(indices?: number[]): { stressIndices?: string } {
   return { stressIndices: indices.join(',') };
 }
 
+/** Polygon's two PIN failures: missing or wrong PIN, and the hour-long lockout. */
+const PIN_ERROR = /Pin is incorrect|Too many incorrect pin attempts/i;
+
 /** Matches the start of an HTML error page (gateway timeouts, 502 pages). */
 const HTML_PAGE = /^\s*<(?:!doctype\s+html|html)\b/i;
 
@@ -305,6 +308,8 @@ export class PolygonSDK {
   private apiKey: string;
   /** Serialize calls, including retries, so uploads cannot burst concurrently. */
   private requestQueue: Promise<void> = Promise.resolve();
+  /** Set by the first PIN rejection; every later request fails with it unsent. */
+  private pinRejection: PolymanError | undefined;
   /** @internal */
   private apiSecret: string;
   /** @internal */
@@ -393,7 +398,21 @@ export class PolygonSDK {
     });
     await previous;
     try {
+      if (this.pinRejection) throw this.pinRejection;
       return await this.requestWithRetry<T>(methodName, params, returnRaw);
+    } catch (error) {
+      // Polygon counts every wrong PIN, and 20 in an hour lock the whole PIN
+      // code for the user. polyman sends a PIN only when a caller passes one,
+      // so stop at the first rejection instead of repeating it on every call.
+      const message = error instanceof Error ? error.message : String(error);
+      if (params['pin'] || !PIN_ERROR.test(message)) throw error;
+      this.pinRejection ??= new PolymanError(
+        "Polygon rejected this problem's PIN code, and polyman cannot send one yet",
+        3,
+        "Every further call would count toward Polygon's lockout after 20 wrong PINs, so polyman stopped. Work on this problem in the Polygon web interface, or remove its PIN there.",
+        { cause: error }
+      );
+      throw this.pinRejection;
     } finally {
       release();
     }

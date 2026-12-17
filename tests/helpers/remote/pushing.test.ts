@@ -1912,6 +1912,41 @@ describe('pushing.ts', () => {
     });
   });
 
+  describe('validator test text', () => {
+    it('uploads blank lines of a validator test unchanged apart from CRLF', async () => {
+      vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
+      const { sdk, mocks } = buildSdk();
+      mockedExistsSync.mockReturnValue(true);
+      mockReadFileSyncWith(p =>
+        String(p).endsWith('.json')
+          ? JSON.stringify({
+              tests: [
+                { index: 1, input: 'a\n\n\nb', expectedVerdict: 'VALID' },
+              ],
+            })
+          : 'int main(){}'
+      );
+      await pushing.uploadValidator(
+        sdk,
+        1,
+        'dir',
+        asConfig({
+          validator: {
+            name: 'val',
+            source: 'val.cpp',
+            testsFilePath: 'val.json',
+          },
+        })
+      );
+      expect(mocks.saveValidatorTest).toHaveBeenCalledWith(
+        1,
+        1,
+        'a\r\n\r\n\r\nb',
+        'VALID'
+      );
+    });
+  });
+
   describe('Polygon flags', () => {
     it('sends statement review flags only when configured', async () => {
       const { sdk, mocks } = buildSdk();

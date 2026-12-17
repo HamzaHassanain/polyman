@@ -262,3 +262,47 @@ it('reads invocations with the documented parameters and retries only reads', as
     ['problem.invocation', { problemId: '1', invocationId: '345' }],
   ]);
 });
+
+describe('PIN rejection', () => {
+  const pinFailure = (comment: string) =>
+    vi.fn().mockResolvedValue({
+      status: 400,
+      ok: false,
+      headers: new Headers(),
+      text: () =>
+        Promise.resolve(JSON.stringify({ status: 'FAILED', comment })),
+      json: () => Promise.resolve({ status: 'FAILED', comment }),
+    });
+
+  it.each([
+    'Pin is incorrect',
+    'Too many incorrect pin attempts, try again later',
+  ])(
+    'stops after the first "%s" so later calls send nothing',
+    async comment => {
+      const fetch = pinFailure(comment);
+      vi.stubGlobal('fetch', fetch);
+      const sdk = new PolygonSDK({ apiKey: 'test', apiSecret: 'test' });
+      const first = await sdk.getStresses(1).catch((e: unknown) => e);
+      expect(first).toMatchObject({ exitCode: 3 });
+      await expect(sdk.getCautions(1)).rejects.toBe(first);
+      await expect(sdk.deleteSolution(1, 'a.cpp')).rejects.toBe(first);
+      expect(fetch).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it('leaves other failures alone and lets a caller-supplied PIN be retried', async () => {
+    const fetch = pinFailure('Solution not found');
+    vi.stubGlobal('fetch', fetch);
+    const sdk = new PolygonSDK({ apiKey: 'test', apiSecret: 'test' });
+    await expect(sdk.deleteSolution(1, 'a')).rejects.toThrow(/not found/);
+    await expect(sdk.deleteSolution(1, 'a')).rejects.toThrow(/not found/);
+    expect(fetch).toHaveBeenCalledTimes(2);
+
+    const wrong = pinFailure('Pin is incorrect');
+    vi.stubGlobal('fetch', wrong);
+    await expect(sdk.deleteSolution(1, 'a', 'bad')).rejects.toThrow(/Pin is/);
+    await expect(sdk.deleteSolution(1, 'a', 'good')).rejects.toThrow(/Pin is/);
+    expect(wrong).toHaveBeenCalledTimes(2);
+  });
+});
