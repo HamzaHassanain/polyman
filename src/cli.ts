@@ -32,6 +32,9 @@ import {
   remoteDiffAction,
   remoteViewProblemAction,
   remoteCommitProblemAction,
+  remoteStressAction,
+  remoteInvocationsAction,
+  type StressOperation,
   remotePackageProblemAction,
   cacheStatusAction,
   cacheClearAction,
@@ -687,6 +690,10 @@ remote
   .option('-t, --tests', 'Push tests')
   .option('-m, --metadata', 'Push metadata (description and tags)')
   .option('-i, --info', 'Update problem info (time/memory limits)')
+  .option(
+    '--prune',
+    'With solutions: delete remote solutions missing from Config.json (destructive; skipped if any upload failed)'
+  )
   .option('-y, --yes', 'Create a new Polygon problem without confirmation')
   .option('-n, --name <name>', 'Name (slug) for a new Polygon problem')
   .option(
@@ -713,6 +720,7 @@ remote
         tests?: boolean;
         metadata?: boolean;
         info?: boolean;
+        prune?: boolean;
         yes?: boolean;
         name?: string;
         dryRun?: boolean;
@@ -761,6 +769,93 @@ remote
   });
 
 /**
+ * Command: remote invocations <target> [invocation-id]
+ * Reads stored invocation results of the working copy (read-only).
+ * @example
+ * polyman remote invocations ./my-problem
+ * polyman remote invocations ./my-problem --package 12
+ * polyman remote invocations ./my-problem 345
+ * */
+remote
+  .command('invocations <target> [invocation-id]')
+  .description('List invocations, or summarise one by id (read-only)')
+  .option(
+    '--package <id>',
+    "When listing: only this package's verification runs"
+  )
+  .option(
+    '--json',
+    'Print a JSON report to stdout (human output goes to stderr)'
+  )
+  .action(
+    async (
+      target: string,
+      invocationId: string | undefined,
+      options: { package?: string; json?: boolean }
+    ) => {
+      await remoteInvocationsAction(target, invocationId, options);
+    }
+  );
+
+/**
+ * Command: remote stress <target> <operation>
+ * Manages Polygon stress tests on the working copy (commit to publish them).
+ * @example
+ * polyman remote stress ./my-problem list
+ * polyman remote stress ./my-problem save --pattern "gen 10 [5..100]" --solutions wa.cpp
+ * polyman remote stress ./my-problem run --indices 1 --wait
+ * polyman remote stress ./my-problem add-test --index 1 --testset tests
+ * */
+remote
+  .command('stress <target> <operation>')
+  .description(
+    'Manage Polygon stresses: list | save | delete | run | cancel | add-test'
+  )
+  .option(
+    '--index <n>',
+    'Stress index (save: update; delete, add-test: target)'
+  )
+  .option(
+    '--indices <list>',
+    'Comma-separated indices for run and cancel (default: all)'
+  )
+  .option('--pattern <script>', 'Generator pattern, e.g. "gen 10 [5..100]"')
+  .option('--solutions <list>', 'Comma-separated solution names to compare')
+  .option('--time-limit <ms>', 'Solution time limit, 250..15000')
+  .option('--memory-limit <mb>', 'Solution memory limit, 4..1024')
+  .option(
+    '--total-time <ms>',
+    'Run duration: 5000, 15000, 30000, 60000, 90000 or 120000'
+  )
+  .option(
+    '--testset <name>',
+    'Validator testset context; target testset for add-test'
+  )
+  .option('--group <name>', 'Validator group context')
+  .option('--description <text>', 'Stress description')
+  .option('--ignore-validators', 'Disable the problem and extra validators')
+  .option('--wait', 'With run: wait for the results (up to 10 minutes)')
+  .option(
+    '--json',
+    'Print a JSON report to stdout (human output goes to stderr)'
+  )
+  .action(
+    async (
+      target: string,
+      operation: string,
+      options: Parameters<typeof remoteStressAction>[2]
+    ) => {
+      if (
+        !['list', 'save', 'delete', 'run', 'cancel', 'add-test'].includes(
+          operation
+        )
+      )
+        throw new PolymanError(`Unknown stress operation: ${operation}`, 2);
+      await remoteStressAction(target, operation as StressOperation, options);
+    }
+  );
+
+/**
  * Command: remote commit <target> <message>
  * Commits changes to a problem on Polygon associated with the user's registered API key
  * @example
@@ -772,13 +867,22 @@ remote
   .command('commit <target> <message>')
   .description('Commit a Polygon problem or every member of a local problemset')
   .option(
+    '--cautions',
+    'Print Polygon cautions before committing (advisory; never blocks the commit)'
+  )
+  .option(
     '--json',
     'Print a JSON report to stdout (human output goes to stderr)'
   )
   .action(
-    async (problemId: string, message: string, options: { json?: boolean }) => {
+    async (
+      problemId: string,
+      message: string,
+      options: { json?: boolean; cautions?: boolean }
+    ) => {
       await remoteCommitProblemAction(problemId, message, {
         json: options.json === true,
+        ...(options.cautions && { cautions: true }),
       });
     }
   );

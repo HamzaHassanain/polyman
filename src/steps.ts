@@ -43,6 +43,7 @@ import {
 import {
   updateProblemInfo,
   uploadSolutions,
+  pruneSolutions,
   uploadChecker,
   uploadValidator,
   uploadGenerators,
@@ -1020,16 +1021,38 @@ export function stepDisplayProblemView(
 }
 
 /**
+ * Prints Polygon's cautions before a commit (`remote commit --cautions`).
+ * Advisory only: a failed lookup or a HARD caution never blocks the commit.
+ * Opt-in because it is one more API call per commit.
+ */
+async function showCautions(sdk: PolygonSDK, problemId: number): Promise<void> {
+  try {
+    const c = await sdk.getCautions(problemId);
+    const lines = [
+      ...[...c.common, ...c.statement, ...c.structure, ...c.issues].map(
+        x => `${x.severity} ${x.type}: ${x.message}`
+      ),
+      ...c.packageReadinessIssues.map(x => `${x.type}: ${x.message}`),
+    ];
+    for (const line of lines) fmt.warning(`  ${line}`);
+  } catch (error) {
+    fmt.warning(`  Could not read cautions: ${errorText(error)}`);
+  }
+}
+
+/**
  * Step: Commit changes to Polygon
  */
 export async function stepCommitChanges(
   stepNum: number,
   sdk: PolygonSDK,
   problemId: number,
-  message: string
+  message: string,
+  cautions = false
 ): Promise<void> {
   fmt.step(stepNum, 'Committing Changes to Polygon');
   fmt.info(`  ${fmt.infoIcon()} Message: "${message}"`);
+  if (cautions) await showCautions(sdk, problemId);
   await recordAction(
     { component: 'problem', name: problemId.toString(), action: 'commit' },
     () => sdk.commitChanges(problemId, { message })
@@ -1286,6 +1309,12 @@ export async function stepDownloadProblemFilesAndSetUpConfig(
     interactive: info.interactive,
     ...(info.skipDuplicatedTestsValidation !== undefined
       ? { skipDuplicatedTestsValidation: info.skipDuplicatedTestsValidation }
+      : {}),
+    ...(info.wellFormed !== undefined ? { wellFormed: info.wellFormed } : {}),
+    ...(info.interactive && info.useInteractionLogInExampleTests !== undefined
+      ? {
+          useInteractionLogInExampleTests: info.useInteractionLogInExampleTests,
+        }
       : {}),
     statements: statementsResult.config,
     solutions: solutionsResult.data,
@@ -1733,6 +1762,7 @@ export async function stepUploadSolutions(
   problemId: number,
   problemDir: string,
   config: ConfigFile,
+  prune = false,
   failures: string[] = []
 ): Promise<void> {
   fmt.step(stepNum, 'Uploading Solutions');
@@ -1749,6 +1779,14 @@ export async function stepUploadSolutions(
   fmt.info(
     `  ${fmt.infoIcon()} Uploaded ${fmt.highlight(count.toString())} solution(s)`
   );
+  // Never prune after a failed upload: a solution that failed to upload may
+  // still be the only remote copy.
+  if (prune && failures.length === failuresBefore) {
+    const deleted = await pruneSolutions(sdk, problemId, config, failures);
+    fmt.info(
+      `  ${fmt.infoIcon()} Pruned ${fmt.highlight(deleted.length.toString())} remote solution(s)`
+    );
+  }
   completeUploadStep(
     'Solutions uploaded',
     failures,

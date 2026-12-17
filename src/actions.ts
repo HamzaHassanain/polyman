@@ -35,6 +35,17 @@ import type {
   ProblemsetCommitReport,
   ProblemsetPackageReport,
 } from './types';
+import {
+  invocationLine,
+  invocationSummary,
+} from './helpers/remote/invocations';
+import {
+  parseIndices,
+  saveOptions as saveStressOptions,
+  stressLine,
+  waitForStresses,
+} from './helpers/remote/stress';
+import type { StressFlags } from './helpers/remote/stress';
 import { preparePolygonExport } from './helpers/remote/task-export';
 import type { PolygonExport } from './helpers/remote/task-export';
 import { verifyPolygonExport } from './helpers/remote/task-export-preflight';
@@ -2264,11 +2275,17 @@ const remotePushSingleProblemAction = async (
       () => readPushCheckpoint(sdk, problemId),
       options?.force === true
     );
-    const upload = async (component: string, work: () => Promise<void>) => {
+    const upload = async (
+      component: string,
+      work: () => Promise<void>,
+      salt = ''
+    ) => {
       const prior = failures.length;
+      const fingerprint = pushFingerprint(component, taskExport!);
       await pushCache!.run(
         component,
-        pushFingerprint(component, taskExport!),
+        // A salt keeps a `--prune` push from being skipped as already done.
+        fingerprint && fingerprint + salt,
         work,
         () =>
           failures.length === prior &&
@@ -2300,15 +2317,19 @@ const remotePushSingleProblemAction = async (
     // step 6: Upload solutions
     if (pushSolutions) {
       if (config.solutions && config.solutions.length > 0) {
-        await upload('solutions', () =>
-          stepUploadSolutions(
-            stepNum++,
-            sdk,
-            problemId,
-            uploadDir,
-            config,
-            failures
-          )
+        await upload(
+          'solutions',
+          () =>
+            stepUploadSolutions(
+              stepNum++,
+              sdk,
+              problemId,
+              uploadDir,
+              config,
+              options?.prune === true,
+              failures
+            ),
+          options?.prune === true ? '+prune' : ''
         );
       } else if (!pushAll) {
         fmt.error(`   ${fmt.cross()} Solutions not found in Config.json`);
@@ -2573,6 +2594,178 @@ export const remoteViewProblemAction = async (
 };
 
 /**
+ * Reads stored invocations (`polyman remote invocations <target> [id]`).
+ * Read-only: nothing is started, rejudged or changed. Without an id it lists
+ * the invocations (newest first, optionally only a package's); with one it
+ * summarises each solution's verdicts.
+ */
+export const remoteInvocationsAction = async (
+  problemIdOrPath: string,
+  invocationId?: string,
+  options: { package?: string; json?: boolean } = {}
+): Promise<void> => {
+  if (options.json) report.startRemote('remote invocations');
+  fmt.section('📋 POLYGON INVOCATIONS');
+  try {
+    const wholeNumber = (name: string, value: string): number => {
+      if (!/^\d+$/.test(value))
+        throw new PolymanError(`${name} must be a whole number`, 2);
+      return Number(value);
+    };
+    const id =
+      invocationId === undefined
+        ? undefined
+        : wholeNumber('invocation id', invocationId);
+    const packageId =
+      options.package === undefined
+        ? undefined
+        : wholeNumber('--package', options.package);
+    if (id !== undefined && packageId !== undefined)
+      throw new PolymanError('--package only applies when listing', 2);
+
+    let stepNum = 1;
+    const credentials = stepReadCredentials(stepNum++);
+    const sdk = stepInitializeSDK(stepNum++, credentials);
+    const problemId = stepGetProblemId(stepNum++, problemIdOrPath);
+    if (id === undefined) {
+      const list = await sdk.getInvocations(problemId, packageId);
+      for (const i of list) fmt.info(`  ${invocationLine(i)}`);
+      if (list.length === 0) fmt.info('  No invocations');
+      report.addAction({
+        component: 'invocation',
+        name: String(list.length),
+        action: 'list',
+        ok: true,
+      });
+    } else {
+      const details = await sdk.getInvocation(problemId, id);
+      fmt.info(`  ${invocationLine(details.invocation)}`);
+      for (const line of invocationSummary(details)) fmt.info(`  ${line}`);
+      report.addAction({
+        component: 'invocation',
+        name: String(id),
+        action: 'fetch',
+        ok: true,
+      });
+    }
+    fmt.successBox('INVOCATIONS RETRIEVED!');
+    report.finish(true);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    fmt.errorBox('FAILED TO READ INVOCATIONS!');
+    report.fail(message);
+    report.finish(false, exitCodeFor(error));
+    throw error;
+  }
+};
+
+export type StressOperation =
+  'list' | 'save' | 'delete' | 'run' | 'cancel' | 'add-test';
+
+/**
+ * Manages Polygon stresses (`polyman remote stress <target> <operation>`).
+ * Everything is explicit: nothing runs, cancels or deletes unless named, and
+ * a run only waits for results with `wait`. Stresses live on the working
+ * copy; `remote commit` publishes them.
+ */
+export const remoteStressAction = async (
+  problemIdOrPath: string,
+  operation: StressOperation,
+  options: StressFlags & {
+    indices?: string;
+    wait?: boolean;
+    json?: boolean;
+  } = {}
+): Promise<void> => {
+  if (options.json) report.startRemote('remote stress');
+  fmt.section('🧪 POLYGON STRESS');
+  try {
+    // Validate flags before any credential or network work.
+    const save = operation === 'save' ? saveStressOptions(options) : undefined;
+    const one =
+      options.index !== undefined ? parseIndices(options.index) : undefined;
+    // run and cancel treat no list as "all stresses", so --index must never
+    // be silently ignored there: it names a one-item list instead.
+    if (
+      (operation === 'run' || operation === 'cancel') &&
+      options.index !== undefined &&
+      options.indices !== undefined
+    )
+      throw new PolymanError('Use --index or --indices, not both', 2);
+    const indices =
+      options.indices !== undefined
+        ? parseIndices(options.indices)
+        : operation === 'run' || operation === 'cancel'
+          ? one
+          : undefined;
+    if (
+      (operation === 'delete' || operation === 'add-test') &&
+      (!one || one.length !== 1)
+    )
+      throw new PolymanError(`${operation} needs one --index`, 2);
+    if (operation === 'add-test' && !options.testset)
+      throw new PolymanError('add-test needs --testset', 2);
+
+    let stepNum = 1;
+    const credentials = stepReadCredentials(stepNum++);
+    const sdk = stepInitializeSDK(stepNum++, credentials);
+    const problemId = stepGetProblemId(stepNum++, problemIdOrPath);
+    const note = (action: string, name: string) =>
+      report.addAction({ component: 'stress', name, action, ok: true });
+
+    if (operation === 'list') {
+      const stresses = await sdk.getStresses(problemId);
+      for (const s of stresses) fmt.info(`  ${stressLine(s)}`);
+      if (stresses.length === 0) fmt.info('  No stresses');
+      note('list', String(stresses.length));
+    } else if (operation === 'save') {
+      const saved = await sdk.saveStress(problemId, save!);
+      fmt.info(`  Saved stress #${saved.index}`);
+      note('save', String(saved.index));
+    } else if (operation === 'delete') {
+      await sdk.deleteStress(problemId, one![0]);
+      fmt.info(`  Deleted stress #${one![0]}`);
+      note('delete', String(one![0]));
+    } else if (operation === 'cancel') {
+      await sdk.cancelStresses(problemId, indices);
+      fmt.info('  Cancel requested');
+      note('cancel', indices?.join(',') ?? 'all');
+    } else if (operation === 'add-test') {
+      const test = await sdk.addStressCountertest(
+        problemId,
+        one![0],
+        options.testset!
+      );
+      fmt.info(`  Added test #${test.index} to ${options.testset!}`);
+      note('add-test', String(test.index));
+    } else {
+      await sdk.runStresses(problemId, indices);
+      note('run', indices?.join(',') ?? 'all');
+      fmt.info('  Started; poll with: remote stress <target> list');
+      if (options.wait) {
+        const all =
+          indices ?? (await sdk.getStresses(problemId)).map(s => s.index);
+        const { stresses, timedOut } = await waitForStresses(
+          sdk,
+          problemId,
+          all
+        );
+        for (const s of stresses) fmt.info(`  ${stressLine(s)}`);
+        if (timedOut) fmt.warning('  Stopped waiting; runs may still be going');
+      }
+    }
+    fmt.successBox('STRESS DONE!');
+    report.finish(true);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    fmt.errorBox('STRESS FAILED!');
+    report.fail(message);
+    report.finish(false, exitCodeFor(error));
+    throw error;
+  }
+};
+
+/**
  * Commits local changes to Polygon problem.
  * Similar to git commit - creates new revision on Polygon.
  * Requires problem ID in Config.json or as argument.
@@ -2593,7 +2786,7 @@ export const remoteViewProblemAction = async (
 export const remoteCommitProblemAction = async (
   problemIdOrPath: string,
   commitMessage: string,
-  options: { json?: boolean } = {}
+  options: { json?: boolean; cautions?: boolean } = {}
 ): Promise<void> => {
   const manifest = /^\d+$/.test(problemIdOrPath)
     ? undefined
@@ -2615,7 +2808,7 @@ export const remoteCommitProblemAction = async (
         remoteCommitSingleProblemAction(
           target,
           message,
-          selected,
+          { ...selected, cautions: options.cautions === true },
           plan.problems.find(problem => String(problem.problemId) === target)
             ?.path
         )
@@ -2668,7 +2861,7 @@ export const remoteCommitProblemAction = async (
 const remoteCommitSingleProblemAction = async (
   problemIdOrPath: string,
   commitMessage: string,
-  options: { json?: boolean } = {},
+  options: { json?: boolean; cautions?: boolean } = {},
   cacheDirectory?: string
 ): Promise<void> => {
   if (options.json) {
@@ -2690,7 +2883,13 @@ const remoteCommitSingleProblemAction = async (
 
     remoteProgress('commit', `#${problemId}`, 'START');
     // step 4: Commit changes
-    await stepCommitChanges(stepNum++, sdk, problemId, commitMessage);
+    await stepCommitChanges(
+      stepNum++,
+      sdk,
+      problemId,
+      commitMessage,
+      options.cautions === true
+    );
 
     const local =
       cacheDirectory ??

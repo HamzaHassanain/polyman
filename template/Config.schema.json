@@ -205,6 +205,14 @@
     "skipDuplicatedTestsValidation": {
       "type": "boolean",
       "description": "Permit duplicate test inputs on Polygon. Omit or set false to detect duplicates before upload; use true only for intentional repetitions."
+    },
+    "wellFormed": {
+      "type": "boolean",
+      "description": "Polygon problem flag `wellFormed`, sent on push when set."
+    },
+    "useInteractionLogInExampleTests": {
+      "type": "boolean",
+      "description": "Polygon flag: use the interaction log in example tests. Only sent (and pulled) when `interactive` is true."
     }
   },
   "definitions": {
@@ -321,6 +329,14 @@
         "tutorial": {
           "type": "string",
           "description": "Path to the LaTeX tutorial fragment."
+        },
+        "showInReview": {
+          "type": "boolean",
+          "description": "Polygon statement flag `showInReview`, sent on push when set."
+        },
+        "showCautionsAndGrammaticalFixes": {
+          "type": "boolean",
+          "description": "Polygon statement flag `showCautionsAndGrammaticalFixes`, sent on push when set."
         }
       }
     },
@@ -476,6 +492,10 @@
         "useInStatements": {
           "type": "boolean",
           "description": "Whether the test is shown as a sample in the statement."
+        },
+        "interactionLogForStatements": {
+          "type": "string",
+          "description": "Interaction log text shown in the statement for this test (interactive problems)."
         }
       }
     },

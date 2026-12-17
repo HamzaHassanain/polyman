@@ -671,7 +671,16 @@ export async function downloadStatements(
         count++;
       }
 
-      statementsConfig[lang] = langConfig as unknown as StatementConfig;
+      statementsConfig[lang] = {
+        ...(langConfig as unknown as StatementConfig),
+        ...(statement.showInReview !== undefined && {
+          showInReview: statement.showInReview,
+        }),
+        ...(statement.showCautionsAndGrammaticalFixes !== undefined && {
+          showCautionsAndGrammaticalFixes:
+            statement.showCautionsAndGrammaticalFixes,
+        }),
+      };
     }
   } catch (error) {
     fmt.warning('  ⚠️  Could not fetch statements');
@@ -789,6 +798,8 @@ export async function downloadTestsetAndBuildGenerationScripts(
       if (test.group) entry.group = test.group;
       if (test.points !== undefined) entry.points = test.points;
       if (test.useInStatements) entry.useInStatements = true;
+      if (test.interactionLogForStatement)
+        entry.interactionLogForStatements = test.interactionLogForStatement;
       manualTests.push(entry);
     }
   }

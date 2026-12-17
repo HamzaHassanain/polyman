@@ -1852,6 +1852,159 @@ describe('pushing.ts', () => {
     });
   });
 
+  describe('pruneSolutions', () => {
+    const cfg = asConfig({
+      solutions: [
+        { name: 'main', source: './solutions/main.cpp', tag: 'MA' },
+        { name: 'wa', source: './solutions/wa.cpp', tag: 'WA' },
+      ],
+    });
+    const remote = (...names: string[]) =>
+      vi.fn().mockResolvedValue(names.map(name => ({ name })));
+
+    it('deletes only remote solutions that Config.json does not list', async () => {
+      const { sdk, mocks } = buildSdk();
+      Object.assign(mocks, {
+        getSolutions: remote('main.cpp', 'wa.cpp', 'old.cpp'),
+        deleteSolution: vi.fn().mockResolvedValue(undefined),
+      });
+      const deleted = await pushing.pruneSolutions(sdk, 1, cfg);
+      expect(deleted).toEqual(['old.cpp']);
+      expect(
+        (mocks as unknown as { deleteSolution: Mock }).deleteSolution
+      ).toHaveBeenCalledExactlyOnceWith(1, 'old.cpp');
+    });
+
+    it('never prunes when no local solution is configured', async () => {
+      const { sdk, mocks } = buildSdk();
+      const getSolutions = remote('old.cpp');
+      Object.assign(mocks, { getSolutions });
+      expect(await pushing.pruneSolutions(sdk, 1, asConfig({}))).toEqual([]);
+      expect(getSolutions).not.toHaveBeenCalled();
+    });
+
+    it('records a failed delete and keeps going', async () => {
+      const { sdk, mocks } = buildSdk();
+      Object.assign(mocks, {
+        getSolutions: remote('a.cpp', 'b.cpp', 'main.cpp'),
+        deleteSolution: vi
+          .fn()
+          .mockRejectedValueOnce(new Error('boom'))
+          .mockResolvedValue(undefined),
+      });
+      const failures: string[] = [];
+      const deleted = await pushing.pruneSolutions(sdk, 1, cfg, failures);
+      expect(deleted).toEqual(['b.cpp']);
+      expect(failures).toEqual(['prune solution a.cpp: boom']);
+    });
+
+    it('deletes nothing when the remote list cannot be read', async () => {
+      const { sdk, mocks } = buildSdk();
+      const deleteSolution = vi.fn();
+      Object.assign(mocks, {
+        getSolutions: vi.fn().mockRejectedValue(new Error('down')),
+        deleteSolution,
+      });
+      const failures: string[] = [];
+      expect(await pushing.pruneSolutions(sdk, 1, cfg, failures)).toEqual([]);
+      expect(deleteSolution).not.toHaveBeenCalled();
+      expect(failures).toEqual(['prune solutions: down']);
+    });
+  });
+
+  describe('Polygon flags', () => {
+    it('sends statement review flags only when configured', async () => {
+      const { sdk, mocks } = buildSdk();
+      mockedExistsSync.mockReturnValue(false);
+      await pushing.uploadStatements(
+        sdk,
+        1,
+        'dir',
+        asConfig({
+          name: 'P',
+          statements: {
+            english: {
+              encoding: 'UTF-8',
+              name: 'P',
+              showInReview: false,
+              showCautionsAndGrammaticalFixes: true,
+            },
+            russian: { encoding: 'UTF-8', name: 'P' },
+          },
+        })
+      );
+      expect(mocks.saveStatement).toHaveBeenNthCalledWith(
+        1,
+        1,
+        'english',
+        expect.objectContaining({
+          showInReview: false,
+          showCautionsAndGrammaticalFixes: true,
+        })
+      );
+      const second = mocks.saveStatement.mock.calls[1][2] as object;
+      expect(second).not.toHaveProperty('showInReview');
+      expect(second).not.toHaveProperty('showCautionsAndGrammaticalFixes');
+    });
+
+    it('sends wellFormed always, and the interaction-log flag only for interactive problems', async () => {
+      const { sdk, mocks } = buildSdk();
+      await pushing.updateProblemInfo(
+        sdk,
+        1,
+        asConfig({
+          interactive: true,
+          wellFormed: false,
+          useInteractionLogInExampleTests: false,
+        })
+      );
+      expect(mocks.updateProblemInfo).toHaveBeenLastCalledWith(1, {
+        interactive: true,
+        wellFormed: false,
+        useInteractionLogInExampleTests: false,
+      });
+      await pushing.updateProblemInfo(
+        sdk,
+        1,
+        asConfig({
+          interactive: false,
+          wellFormed: true,
+          useInteractionLogInExampleTests: true,
+        })
+      );
+      expect(mocks.updateProblemInfo).toHaveBeenLastCalledWith(1, {
+        interactive: false,
+        wellFormed: true,
+      });
+    });
+
+    it('sends a manual test interaction log as testInteractionLogForStatements', async () => {
+      const { sdk, mocks } = buildSdk();
+      mockedExistsSync.mockReturnValue(true);
+      mockedReadFileSync.mockReturnValue('in');
+      await pushing.uploadTestsets(
+        sdk,
+        1,
+        'dir',
+        asConfig({
+          testsets: [
+            {
+              name: 'tests',
+              generatorScript: { script: '' },
+              manualTests: [
+                { input: 'a.in', index: 1, interactionLogForStatements: '> 1' },
+                { input: 'b.in', index: 2 },
+              ],
+            },
+          ],
+        })
+      );
+      const opts = mocks.saveTest.mock.calls.map(c => c[4] as object);
+      expect(opts[0]).toMatchObject({ testInteractionLogForStatements: '> 1' });
+      expect(opts[1]).not.toHaveProperty('testInteractionLogForStatements');
+    });
+  });
+
   describe('updateProblemInfo', () => {
     it('should send all populated fields', async () => {
       const { sdk, mocks } = buildSdk();

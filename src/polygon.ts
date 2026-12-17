@@ -8,7 +8,12 @@
 import * as crypto from 'crypto';
 import { PolymanError } from './errors';
 import type {
+  Invocation,
+  InvocationDetails,
   Problem,
+  ProblemCautions,
+  SaveStressOptions,
+  Stress,
   ProblemInfo,
   Statement,
   File,
@@ -142,6 +147,10 @@ const RETRYABLE_METHODS: ReadonlySet<string> = new Set([
   'problem.viewGeneralDescription',
   'problem.viewGeneralTutorial',
   'problem.packages',
+  'problem.cautions',
+  'problem.stresses',
+  'problem.invocations',
+  'problem.invocation',
   'problem.package',
   'contest.problems',
   // uploads that replace the same named item
@@ -168,6 +177,21 @@ const RETRYABLE_METHODS: ReadonlySet<string> = new Set([
   'problem.setMaterial',
   'problem.editSolutionExtraTags', // sets or removes an explicit tag
 ]);
+
+/** `stressIndices` as a comma list; an empty list is refused so it can never mean "all". */
+function stressIndicesParam(indices?: number[]): { stressIndices?: string } {
+  if (indices === undefined) return {};
+  if (
+    indices.length === 0 ||
+    new Set(indices).size !== indices.length ||
+    !indices.every(i => Number.isInteger(i) && i >= 1 && i <= 1000)
+  )
+    throw new PolymanError(
+      'stressIndices must be distinct integers from 1 to 1000',
+      2
+    );
+  return { stressIndices: indices.join(',') };
+}
 
 /** Matches the start of an HTML error page (gateway timeouts, 502 pages). */
 const HTML_PAGE = /^\s*<(?:!doctype\s+html|html)\b/i;
@@ -838,6 +862,125 @@ export class PolygonSDK {
     await this.request('problem.saveStatement', params);
   }
 
+  /** Warnings and package-readiness issues for the working copy (needs READ access). */
+  async getCautions(problemId: number, pin?: string): Promise<ProblemCautions> {
+    return this.request<ProblemCautions>('problem.cautions', {
+      problemId,
+      ...(pin && { pin }),
+    });
+  }
+
+  /** Invocations of the working copy, newest first; `packageId` limits to that package's verification. */
+  async getInvocations(
+    problemId: number,
+    packageId?: number,
+    pin?: string
+  ): Promise<Invocation[]> {
+    return this.request<Invocation[]>('problem.invocations', {
+      problemId,
+      ...(packageId !== undefined && { packageId }),
+      ...(pin && { pin }),
+    });
+  }
+
+  /** Stored runs of one invocation; read again later if it is not FINISHED. */
+  async getInvocation(
+    problemId: number,
+    invocationId: number,
+    pin?: string
+  ): Promise<InvocationDetails> {
+    return this.request<InvocationDetails>('problem.invocation', {
+      problemId,
+      invocationId,
+      ...(pin && { pin }),
+    });
+  }
+
+  /**
+   * Stress API. Only the read is retryable: the writes are not transactional,
+   * so after a lost response check `getStresses` (and `getTests` after
+   * `addStressCountertest`) before trying again.
+   */
+  async getStresses(
+    problemId: number,
+    stressIndex?: number,
+    pin?: string
+  ): Promise<Stress[]> {
+    return this.request<Stress[]>('problem.stresses', {
+      problemId,
+      ...(stressIndex !== undefined && { stressIndex }),
+      ...(pin && { pin }),
+    });
+  }
+
+  /** Creates (no stressIndex) or updates a stress. Returns it without `run`. */
+  async saveStress(
+    problemId: number,
+    options: SaveStressOptions,
+    pin?: string
+  ): Promise<Stress> {
+    const { solutionNames, ...rest } = options;
+    return this.request<Stress>('problem.saveStress', {
+      problemId,
+      ...rest,
+      ...(solutionNames && { solutionNames: solutionNames.join(',') }),
+      ...(pin && { pin }),
+    });
+  }
+
+  async deleteStress(
+    problemId: number,
+    stressIndex: number,
+    pin?: string
+  ): Promise<void> {
+    await this.request('problem.deleteStress', {
+      problemId,
+      stressIndex,
+      ...(pin && { pin }),
+    });
+  }
+
+  /** Starts stresses asynchronously; all of them when no indices are given. Poll `getStresses`. */
+  async runStresses(
+    problemId: number,
+    stressIndices?: number[],
+    pin?: string
+  ): Promise<void> {
+    await this.request('problem.runStresses', {
+      problemId,
+      ...stressIndicesParam(stressIndices),
+      ...(pin && { pin }),
+    });
+  }
+
+  /** Cancels pending or running stresses; all of them when no indices are given. */
+  async cancelStresses(
+    problemId: number,
+    stressIndices?: number[],
+    pin?: string
+  ): Promise<void> {
+    await this.request('problem.cancelStresses', {
+      problemId,
+      ...stressIndicesParam(stressIndices),
+      ...(pin && { pin }),
+    });
+  }
+
+  /** Adds the countertest of a stress's latest finished run to an existing testset. */
+  async addStressCountertest(
+    problemId: number,
+    stressIndex: number,
+    testset: string,
+    pin?: string
+  ): Promise<Test> {
+    return this.request<Test>('problem.addStressCountertest', {
+      problemId,
+      stressIndex,
+      testset,
+      ...(pin && { pin }),
+    });
+  }
+
   /** Delete only the exact language requested; callers check existence first. */
   async deleteStatement(
     problemId: number,
@@ -850,6 +993,73 @@ export class PolygonSDK {
     };
     if (pin) params['pin'] = pin;
     await this.request('problem.deleteStatement', params);
+  }
+
+  /**
+   * Deletes by exact, case-sensitive name. None of these deletes is in
+   * RETRYABLE_METHODS: after a lost response, re-list before trying again.
+   */
+  async deleteSolution(
+    problemId: number,
+    name: string,
+    pin?: string
+  ): Promise<void> {
+    await this.request('problem.deleteSolution', {
+      problemId,
+      name,
+      ...(pin && { pin }),
+    });
+  }
+
+  /** `type` is resource, source or aux; Polygon refuses olymp.sty, problem.tex, statements.ftl and generators still in use. */
+  async deleteFile(
+    problemId: number,
+    type: 'resource' | 'source' | 'aux',
+    name: string,
+    pin?: string
+  ): Promise<void> {
+    await this.request('problem.deleteFile', {
+      problemId,
+      type,
+      name,
+      ...(pin && { pin }),
+    });
+  }
+
+  async deleteValidatorTest(
+    problemId: number,
+    testIndex: number,
+    pin?: string
+  ): Promise<void> {
+    await this.request('problem.deleteValidatorTest', {
+      problemId,
+      testIndex,
+      ...(pin && { pin }),
+    });
+  }
+
+  async deleteCheckerTest(
+    problemId: number,
+    testIndex: number,
+    pin?: string
+  ): Promise<void> {
+    await this.request('problem.deleteCheckerTest', {
+      problemId,
+      testIndex,
+      ...(pin && { pin }),
+    });
+  }
+
+  async deleteStatementResource(
+    problemId: number,
+    name: string,
+    pin?: string
+  ): Promise<void> {
+    await this.request('problem.deleteStatementResource', {
+      problemId,
+      name,
+      ...(pin && { pin }),
+    });
   }
 
   /**

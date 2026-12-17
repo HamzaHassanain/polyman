@@ -54,6 +54,8 @@ interface ProblemInfo {
   runTwice?: boolean;
   interactiveSecondRun?: boolean;
   skipDuplicatedTestsValidation?: boolean;
+  wellFormed?: boolean;
+  useInteractionLogInExampleTests?: boolean;
 }
 
 interface Material {
@@ -101,6 +103,8 @@ interface Statement {
   interaction?: string;
   notes?: string;
   tutorial?: string;
+  showInReview?: boolean;
+  showCautionsAndGrammaticalFixes?: boolean;
 }
 
 /**
@@ -126,6 +130,9 @@ interface StatementConfig {
   interaction?: string;
   notes?: string;
   tutorial?: string;
+  // Polygon statement flags; sent as-is when set.
+  showInReview?: boolean;
+  showCautionsAndGrammaticalFixes?: boolean;
 }
 
 // ==================== Files ====================
@@ -253,6 +260,162 @@ interface Solution {
   tag: SolutionTag;
 }
 
+// ==================== Invocations ====================
+
+/** Runs of solutions on tests of a testset (Invocations page or package verification). */
+interface Invocation {
+  id: number;
+  description: string;
+  testset: string;
+  status: 'PENDING' | 'RUNNING' | 'FINISHED' | 'ABORTED';
+  creationTimeSeconds: number;
+  packageId?: number;
+  violateTag: boolean;
+  solutions: string[];
+  tests: number[];
+}
+
+/** NO = waiting, TS = being tested, RJ = skipped or rejected. */
+type InvocationVerdict =
+  | 'OK'
+  | 'WA'
+  | 'PE'
+  | 'TL'
+  | 'ML'
+  | 'IL'
+  | 'RE'
+  | 'CE'
+  | 'FL'
+  | 'RJ'
+  | 'NO'
+  | 'TS';
+
+interface InvocationRun {
+  id: number;
+  solution?: string;
+  test: number;
+  verdict: InvocationVerdict;
+  timeMillis?: number;
+  memoryBytes?: number;
+  points?: number;
+  comment?: string;
+  violateTag: boolean;
+}
+
+interface InvocationSolutionTags {
+  name: string;
+  tag?: string;
+  testsetTags?: Record<string, string>;
+  groupTags?: Record<string, string>;
+}
+
+/** Result of `problem.invocation`. Complete only when `invocation.status` is FINISHED and every solution/test pair has a run. */
+interface InvocationDetails {
+  invocation: Invocation;
+  solutionTags?: InvocationSolutionTags[];
+  runs: InvocationRun[];
+}
+
+// ==================== Stress ====================
+
+type StressSolutionVerdict =
+  | 'WRONG_ANSWER'
+  | 'PRESENTATION_ERROR'
+  | 'TIME_LIMIT_EXCEEDED'
+  | 'MEMORY_LIMIT_EXCEEDED'
+  | 'IDLENESS_LIMIT_EXCEEDED'
+  | 'RUNTIME_ERROR'
+  | 'FAILED'
+  | 'CRASHED'
+  | 'TIME_LIMIT_EXCEEDED_OR_ACCEPTED'
+  | 'TIME_LIMIT_EXCEEDED_OR_MEMORY_LIMIT_EXCEEDED';
+
+interface StressSolutionReport {
+  solutionName: string;
+  verdict: StressSolutionVerdict;
+  consumedTime: number; // ms
+  consumedMemory: number; // bytes
+  output?: string;
+  outputTruncated?: boolean;
+  answer?: string;
+  answerTruncated?: boolean;
+  comment?: string;
+}
+
+interface StressCountertest {
+  scriptLine: string;
+  input?: string;
+  inputTruncated?: boolean;
+  reports: StressSolutionReport[];
+}
+
+/** Latest run of a stress. Use `countertest`, not `verdict`, to see if a failing test was found. */
+interface StressRun {
+  status: 'PENDING' | 'RUNNING' | 'FINISHED';
+  verdict?: 'OK' | 'FAILED' | 'CRASHED';
+  comment?: string;
+  judgedTestCount?: number;
+  maxConsumedTime?: number; // ms
+  maxConsumedMemory?: number; // bytes
+  countertest?: StressCountertest;
+}
+
+interface Stress {
+  index: number;
+  scriptPattern: string;
+  solutionNames: string[];
+  timeLimit: number; // ms
+  memoryLimit: number; // MB
+  totalTimeLimit: number; // ms
+  testset?: string;
+  group?: string;
+  ignoreValidators: boolean;
+  description: string;
+  run?: StressRun;
+}
+
+/** Parameters of `problem.saveStress`; scriptPattern and solutionNames are required on creation. */
+interface SaveStressOptions {
+  stressIndex?: number;
+  scriptPattern?: string;
+  solutionNames?: string[];
+  timeLimit?: number;
+  memoryLimit?: number;
+  totalTimeLimit?: 5000 | 15000 | 30000 | 60000 | 90000 | 120000;
+  testset?: string;
+  group?: string;
+  ignoreValidators?: boolean;
+  description?: string;
+}
+
+// ==================== Cautions ====================
+
+/** One item from `problem.cautions`; `type` is an open set (NO_TAGS, ...). */
+interface Caution {
+  type: string;
+  severity: 'SOFT' | 'HARD';
+  category: 'COMMON' | 'STATEMENT' | 'STRUCTURE' | 'ISSUES';
+  message: string;
+  parameters: string[];
+}
+
+/** Package validation issue from `problem.cautions`; it has no severity. */
+interface PackageReadinessIssue {
+  type: string;
+  reason?: string;
+  message: string;
+}
+
+/** Result of `problem.cautions`; every list is always present. */
+interface ProblemCautions {
+  common: Caution[];
+  statement: Caution[];
+  structure: Caution[];
+  issues: Caution[];
+  packageReadinessIssues: PackageReadinessIssue[];
+  latestPackageWarnings: string[];
+}
+
 // ==================== Tests ====================
 
 /**
@@ -281,6 +444,7 @@ interface Test {
   points?: number;
   inputForStatement?: string;
   outputForStatement?: string;
+  interactionLogForStatement?: string;
   verifyInputOutputForStatements?: boolean;
 }
 
@@ -475,6 +639,9 @@ interface ConfigFile {
   interactive: boolean;
   // Explicitly permit repeated inputs (for small input domains or repeated trials).
   skipDuplicatedTestsValidation?: boolean;
+  // Polygon problem flags; sent as-is when set.
+  wellFormed?: boolean;
+  useInteractionLogInExampleTests?: boolean;
 
   // Optional local task execution mode; legacy interactive=true is honored.
   taskType?: TaskType;
@@ -666,6 +833,8 @@ interface LocalManualTest {
   group?: string;
   points?: number;
   useInStatements?: boolean;
+  // Interaction log text shown in the statement (interactive problems).
+  interactionLogForStatements?: string;
 }
 
 /**
@@ -800,6 +969,7 @@ interface TestOptions {
   testInputForStatements?: string;
   testOutputForStatements?: string;
   verifyInputOutputForStatements?: boolean;
+  testInteractionLogForStatements?: string;
 }
 
 /**
@@ -1142,6 +1312,7 @@ interface RemotePushOptions {
   tests?: boolean;
   metadata?: boolean;
   info?: boolean;
+  prune?: boolean;
   yes?: boolean;
   name?: string;
   dryRun?: boolean;
@@ -1361,6 +1532,20 @@ export {
 
 export default ConfigFile;
 export type {
+  Invocation,
+  InvocationDetails,
+  InvocationRun,
+  InvocationSolutionTags,
+  InvocationVerdict,
+  Stress,
+  StressRun,
+  StressCountertest,
+  StressSolutionReport,
+  StressSolutionVerdict,
+  SaveStressOptions,
+  Caution,
+  PackageReadinessIssue,
+  ProblemCautions,
   Material,
   RemotePushOptions,
   RemotePullOptions,

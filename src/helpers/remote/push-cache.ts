@@ -80,6 +80,8 @@ export function pushFingerprint(
       outputFile: c.outputFile,
       interactive: c.interactive,
       skipDuplicatedTestsValidation: c.skipDuplicatedTestsValidation,
+      wellFormed: c.wellFormed,
+      useInteractionLogInExampleTests: c.useInteractionLogInExampleTests,
       timeLimit: c.timeLimit,
       memoryLimit: c.memoryLimit,
       mode: plan.info,

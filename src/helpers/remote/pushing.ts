@@ -144,6 +144,46 @@ export async function uploadSolutions(
 }
 
 /**
+ * Deletes remote solutions that Config.json no longer lists (`push --prune`).
+ * Names are listed before anything is deleted. Nothing is deleted when the
+ * remote list cannot be read or a local solution has no usable file name, and
+ * a failed delete is recorded and does not stop the others.
+ *
+ * @returns {Promise<string[]>} The remote names that were deleted
+ */
+export async function pruneSolutions(
+  sdk: PolygonSDK,
+  problemId: number,
+  config: ConfigFile,
+  failures: string[] = []
+): Promise<string[]> {
+  const local = new Set(
+    (config.solutions ?? []).map(s => path.basename(s.source))
+  );
+  if (local.size === 0) return [];
+  let extra: string[];
+  try {
+    extra = (await sdk.getSolutions(problemId))
+      .map(s => s.name)
+      .filter(name => !local.has(name));
+  } catch (error) {
+    recordFailure(failures, 'prune solutions', error);
+    return [];
+  }
+  const deleted: string[] = [];
+  for (const name of extra) {
+    fmt.warning(`  ⚠️  Pruning remote solution: ${name}`);
+    try {
+      await sdk.deleteSolution(problemId, name);
+      deleted.push(name);
+    } catch (error) {
+      recordFailure(failures, `prune solution ${name}`, error);
+    }
+  }
+  return deleted;
+}
+
+/**
  * Uploads checker to Polygon.
  *
  * @param {PolygonSDK} sdk - Polygon SDK instance
@@ -469,7 +509,16 @@ export async function uploadStatements(
         }
       }
 
-      await sdk.saveStatement(problemId, lang, statementData);
+      await sdk.saveStatement(problemId, lang, {
+        ...statementData,
+        ...(statement.showInReview !== undefined && {
+          showInReview: statement.showInReview,
+        }),
+        ...(statement.showCautionsAndGrammaticalFixes !== undefined && {
+          showCautionsAndGrammaticalFixes:
+            statement.showCautionsAndGrammaticalFixes,
+        }),
+      });
       count++;
     } catch (error) {
       fmt.warning(
@@ -713,6 +762,14 @@ export async function updateProblemInfo(
   if (config.skipDuplicatedTestsValidation !== undefined)
     info['skipDuplicatedTestsValidation'] =
       config.skipDuplicatedTestsValidation;
+  if (config.wellFormed !== undefined) info['wellFormed'] = config.wellFormed;
+  // Polygon documents this flag as available only for interactive problems.
+  if (
+    config.interactive &&
+    config.useInteractionLogInExampleTests !== undefined
+  )
+    info['useInteractionLogInExampleTests'] =
+      config.useInteractionLogInExampleTests;
   if (config.timeLimit) info['timeLimit'] = config.timeLimit;
   if (config.memoryLimit) info['memoryLimit'] = config.memoryLimit;
 
@@ -784,6 +841,8 @@ async function uploadManualTests(
       if (m.group !== undefined) options.testGroup = m.group;
       if (m.points !== undefined) options.testPoints = m.points;
       if (m.useInStatements) options.testUseInStatements = true;
+      if (m.interactionLogForStatements !== undefined)
+        options.testInteractionLogForStatements = m.interactionLogForStatements;
       await sdk.saveTest(problemId, testset.name, m.index, input, options);
       uploaded++;
     } catch (error) {

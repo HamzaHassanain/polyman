@@ -428,6 +428,29 @@ describe('remote commands with --json', () => {
       }
     );
 
+    it.each([
+      [false, false],
+      [true, true],
+    ])(
+      'keeps the interaction-log flag only for interactive problems: interactive=%s',
+      async (interactive, kept) => {
+        const info = (await sdk['getProblemInfo']()) as Record<string, unknown>;
+        sdk['getProblemInfo'].mockResolvedValue({
+          ...info,
+          interactive,
+          wellFormed: true,
+          useInteractionLogInExampleTests: false,
+        });
+        const out = path.join(tmp, `pulled-log-${String(interactive)}`);
+        await actions.remotePullProblemAction('7', out, { json: true });
+        const config = JSON.parse(
+          fs.readFileSync(path.join(out, 'Config.json'), 'utf8')
+        ) as ConfigFile;
+        expect(config.wellFormed).toBe(true);
+        expect('useInteractionLogInExampleTests' in config).toBe(kept);
+      }
+    );
+
     it('lists the downloaded files and the testsets that failed', async () => {
       const out = path.join(tmp, 'pulled');
 

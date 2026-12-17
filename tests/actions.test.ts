@@ -1808,7 +1808,7 @@ describe('actions.ts', () => {
       } as any);
       vi.mocked(steps.stepUploadSolutions).mockImplementationOnce(
         (..._args: unknown[]) => {
-          const failures = _args[5] as string[];
+          const failures = _args[6] as string[];
           failures.push("solution java-sol: Unknown file type 'java.11'");
           return Promise.resolve();
         }
@@ -2012,6 +2012,130 @@ describe('actions.ts', () => {
       });
       await expect(actions.remotePushProblemAction('./prob')).rejects.toThrow(
         'e'
+      );
+      expect(formatter.fmt.errorBox).toHaveBeenCalled();
+      expect(process.exit).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('remoteInvocationsAction', () => {
+    const sdk = { getInvocations: vi.fn(), getInvocation: vi.fn() };
+    beforeEach(() => {
+      sdk.getInvocations.mockReset().mockResolvedValue([]);
+      sdk.getInvocation.mockReset();
+      vi.mocked(steps.stepReadCredentials).mockReturnValue({} as any);
+      vi.mocked(steps.stepInitializeSDK).mockReturnValue(sdk as any);
+      vi.mocked(steps.stepGetProblemId).mockReturnValue(7);
+    });
+
+    it('lists, optionally for one package', async () => {
+      await actions.remoteInvocationsAction('7');
+      await actions.remoteInvocationsAction('7', undefined, { package: '12' });
+      expect(sdk.getInvocations).toHaveBeenNthCalledWith(1, 7, undefined);
+      expect(sdk.getInvocations).toHaveBeenNthCalledWith(2, 7, 12);
+    });
+
+    it('reads one invocation by id', async () => {
+      sdk.getInvocation.mockResolvedValue({
+        invocation: {
+          id: 3,
+          description: '',
+          testset: 'tests',
+          status: 'FINISHED',
+          creationTimeSeconds: 0,
+          violateTag: false,
+          solutions: [],
+          tests: [],
+        },
+        runs: [],
+      });
+      await actions.remoteInvocationsAction('7', '3');
+      expect(sdk.getInvocation).toHaveBeenCalledWith(7, 3);
+      expect(sdk.getInvocations).not.toHaveBeenCalled();
+    });
+
+    it('rejects bad input before touching credentials', async () => {
+      await expect(actions.remoteInvocationsAction('7', 'abc')).rejects.toThrow(
+        PolymanError
+      );
+      await expect(
+        actions.remoteInvocationsAction('7', '3', { package: '1' })
+      ).rejects.toThrow(PolymanError);
+      expect(steps.stepReadCredentials).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('remoteStressAction', () => {
+    const sdk = {
+      getStresses: vi.fn(),
+      saveStress: vi.fn(),
+      deleteStress: vi.fn(),
+      runStresses: vi.fn(),
+      cancelStresses: vi.fn(),
+      addStressCountertest: vi.fn(),
+    };
+    beforeEach(() => {
+      for (const fn of Object.values(sdk)) fn.mockReset();
+      vi.mocked(steps.stepReadCredentials).mockReturnValue({} as any);
+      vi.mocked(steps.stepInitializeSDK).mockReturnValue(sdk as any);
+      vi.mocked(steps.stepGetProblemId).mockReturnValue(7);
+    });
+
+    it('rejects bad flags before touching credentials or the network', async () => {
+      for (const [op, opts] of [
+        ['save', {}],
+        ['delete', {}],
+        ['add-test', { index: '1' }],
+        ['run', { indices: 'x' }],
+      ] as const)
+        await expect(actions.remoteStressAction('7', op, opts)).rejects.toThrow(
+          PolymanError
+        );
+      expect(steps.stepReadCredentials).not.toHaveBeenCalled();
+    });
+
+    it('treats --index as a one-item list for run and cancel, never as "all"', async () => {
+      await actions.remoteStressAction('7', 'run', { index: '2' });
+      await actions.remoteStressAction('7', 'cancel', { index: '3' });
+      expect(sdk.runStresses).toHaveBeenCalledWith(7, [2]);
+      expect(sdk.cancelStresses).toHaveBeenCalledWith(7, [3]);
+      await expect(
+        actions.remoteStressAction('7', 'run', { index: '2', indices: '3' })
+      ).rejects.toThrow(/not both/);
+      expect(sdk.runStresses).toHaveBeenCalledTimes(1);
+    });
+
+    it('runs only the named stresses', async () => {
+      await actions.remoteStressAction('7', 'run', { indices: '2,3' });
+      expect(sdk.runStresses).toHaveBeenCalledWith(7, [2, 3]);
+      expect(sdk.cancelStresses).not.toHaveBeenCalled();
+      expect(formatter.fmt.successBox).toHaveBeenCalled();
+    });
+
+    it('creates, deletes and adds tests with the given values', async () => {
+      sdk.saveStress.mockResolvedValue({ index: 4 });
+      sdk.addStressCountertest.mockResolvedValue({ index: 9 });
+      await actions.remoteStressAction('7', 'save', {
+        pattern: 'g',
+        solutions: 'a.cpp',
+      });
+      await actions.remoteStressAction('7', 'delete', { index: '4' });
+      await actions.remoteStressAction('7', 'add-test', {
+        index: '4',
+        testset: 'tests',
+      });
+      expect(sdk.saveStress).toHaveBeenCalledWith(7, {
+        scriptPattern: 'g',
+        solutionNames: ['a.cpp'],
+      });
+      expect(sdk.deleteStress).toHaveBeenCalledWith(7, 4);
+      expect(sdk.addStressCountertest).toHaveBeenCalledWith(7, 4, 'tests');
+    });
+
+    it('reports a Polygon failure without exiting the process', async () => {
+      sdk.getStresses.mockRejectedValue(new Error('403'));
+      await expect(actions.remoteStressAction('7', 'list')).rejects.toThrow(
+        '403'
       );
       expect(formatter.fmt.errorBox).toHaveBeenCalled();
       expect(process.exit).not.toHaveBeenCalled();

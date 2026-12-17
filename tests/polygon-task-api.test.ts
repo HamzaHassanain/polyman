@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PolygonSDK } from '../src/polygon';
 afterEach(() => vi.unstubAllGlobals());
 
@@ -122,4 +122,143 @@ it('never retries a test deletion after an ambiguous lost response', async () =>
   const sdk = new PolygonSDK({ apiKey: 'test', apiSecret: 'test' });
   await expect(sdk.deleteTests(123, 'tests', [1, 2])).rejects.toThrow();
   expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it('sends each delete with its exact parameters and never retries a lost response', async () => {
+  const fetch = vi.fn().mockResolvedValue({
+    text: () => Promise.resolve('{"status":"OK"}'),
+    json: () => Promise.resolve({ status: 'OK' }),
+  });
+  vi.stubGlobal('fetch', fetch);
+  const sdk = new PolygonSDK({ apiKey: 'test', apiSecret: 'test' });
+  await sdk.deleteSolution(1, 'a.cpp', 'pin');
+  await sdk.deleteFile(1, 'aux', 'x.txt');
+  await sdk.deleteValidatorTest(1, 3);
+  await sdk.deleteCheckerTest(1, 4);
+  await sdk.deleteStatementResource(1, 'p.png');
+  const calls = fetch.mock.calls.map(c => {
+    const [url, init] = c as [string, { body: URLSearchParams }];
+    const params = Object.fromEntries(init.body);
+    for (const key of ['apiKey', 'time', 'apiSig']) delete params[key];
+    return [url.split('/').pop(), params];
+  });
+  expect(calls).toEqual([
+    ['problem.deleteSolution', { problemId: '1', name: 'a.cpp', pin: 'pin' }],
+    ['problem.deleteFile', { problemId: '1', type: 'aux', name: 'x.txt' }],
+    ['problem.deleteValidatorTest', { problemId: '1', testIndex: '3' }],
+    ['problem.deleteCheckerTest', { problemId: '1', testIndex: '4' }],
+    ['problem.deleteStatementResource', { problemId: '1', name: 'p.png' }],
+  ]);
+  fetch.mockClear();
+  fetch.mockRejectedValue(new Error('connection lost'));
+  await expect(sdk.deleteSolution(1, 'a.cpp')).rejects.toThrow();
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+describe('stress API', () => {
+  const setup = (result: unknown = []) => {
+    const fetch = vi.fn().mockResolvedValue({
+      text: () => Promise.resolve(JSON.stringify({ status: 'OK', result })),
+      json: () => Promise.resolve({ status: 'OK', result }),
+    });
+    vi.stubGlobal('fetch', fetch);
+    const sent = () =>
+      fetch.mock.calls.map(c => {
+        const [url, init] = c as [string, { body: URLSearchParams }];
+        const params = Object.fromEntries(init.body);
+        for (const key of ['apiKey', 'time', 'apiSig']) delete params[key];
+        return [url.split('/').pop(), params];
+      });
+    return {
+      fetch,
+      sent,
+      sdk: new PolygonSDK({ apiKey: 'test', apiSecret: 'test' }),
+    };
+  };
+
+  it('sends each stress call with the documented parameters', async () => {
+    const { sdk, sent } = setup();
+    await sdk.getStresses(1);
+    await sdk.getStresses(1, 2, 'pin');
+    await sdk.saveStress(1, {
+      scriptPattern: 'gen 10 [5..100]',
+      solutionNames: ['main.cpp', 'wa.cpp'],
+      totalTimeLimit: 15000,
+      ignoreValidators: false,
+      group: '',
+    });
+    await sdk.runStresses(1);
+    await sdk.runStresses(1, [1, 3]);
+    await sdk.cancelStresses(1);
+    await sdk.deleteStress(1, 3);
+    await sdk.addStressCountertest(1, 2, 'tests');
+    expect(sent()).toEqual([
+      ['problem.stresses', { problemId: '1' }],
+      ['problem.stresses', { problemId: '1', stressIndex: '2', pin: 'pin' }],
+      [
+        'problem.saveStress',
+        {
+          problemId: '1',
+          scriptPattern: 'gen 10 [5..100]',
+          solutionNames: 'main.cpp,wa.cpp',
+          totalTimeLimit: '15000',
+          ignoreValidators: 'false',
+          group: '',
+        },
+      ],
+      ['problem.runStresses', { problemId: '1' }],
+      ['problem.runStresses', { problemId: '1', stressIndices: '1,3' }],
+      ['problem.cancelStresses', { problemId: '1' }],
+      ['problem.deleteStress', { problemId: '1', stressIndex: '3' }],
+      [
+        'problem.addStressCountertest',
+        { problemId: '1', stressIndex: '2', testset: 'tests' },
+      ],
+    ]);
+  });
+
+  it('refuses index lists that could mean something else, before any request', async () => {
+    const { sdk, fetch } = setup();
+    for (const bad of [[], [1, 1], [0], [1001], [1.5]]) {
+      await expect(sdk.runStresses(1, bad)).rejects.toThrow(/stressIndices/);
+      await expect(sdk.cancelStresses(1, bad)).rejects.toThrow(/stressIndices/);
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('retries only the read after a lost response', async () => {
+    const { sdk, fetch } = setup();
+    fetch.mockRejectedValue(new Error('connection lost'));
+    await expect(sdk.runStresses(1)).rejects.toThrow();
+    await expect(
+      sdk.saveStress(1, { scriptPattern: 'g', solutionNames: ['a'] })
+    ).rejects.toThrow();
+    await expect(sdk.deleteStress(1, 1)).rejects.toThrow();
+    await expect(sdk.cancelStresses(1)).rejects.toThrow();
+    await expect(sdk.addStressCountertest(1, 1, 't')).rejects.toThrow();
+    expect(fetch).toHaveBeenCalledTimes(5);
+  });
+});
+
+it('reads invocations with the documented parameters and retries only reads', async () => {
+  const fetch = vi.fn().mockResolvedValue({
+    text: () => Promise.resolve('{"status":"OK","result":[]}'),
+    json: () => Promise.resolve({ status: 'OK', result: [] }),
+  });
+  vi.stubGlobal('fetch', fetch);
+  const sdk = new PolygonSDK({ apiKey: 'test', apiSecret: 'test' });
+  await sdk.getInvocations(1);
+  await sdk.getInvocations(1, 12);
+  await sdk.getInvocation(1, 345);
+  const sent = fetch.mock.calls.map(c => {
+    const [url, init] = c as [string, { body: URLSearchParams }];
+    const params = Object.fromEntries(init.body);
+    for (const key of ['apiKey', 'time', 'apiSig']) delete params[key];
+    return [url.split('/').pop(), params];
+  });
+  expect(sent).toEqual([
+    ['problem.invocations', { problemId: '1' }],
+    ['problem.invocations', { problemId: '1', packageId: '12' }],
+    ['problem.invocation', { problemId: '1', invocationId: '345' }],
+  ]);
 });
