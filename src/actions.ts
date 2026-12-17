@@ -59,6 +59,7 @@ import { preparePolygonExport } from './helpers/remote/task-export';
 import type { PolygonExport } from './helpers/remote/task-export';
 import { verifyPolygonExport } from './helpers/remote/task-export-preflight';
 import { inspectPolygonUpload } from './helpers/remote/upload-validation';
+import { assertPolygonRules } from './helpers/polygon-rules';
 import { verifyLocalBeforePush } from './helpers/remote/local-verification';
 import { readJson } from './helpers/safe-files';
 import type ConfigFile from './types';
@@ -1068,6 +1069,7 @@ export const fullVerificationAction = async (
     const config = readConfigFile();
     validateTimeLimitMultipliers(config);
     validateTaskConfig(config);
+    assertPolygonRules(config, process.cwd());
     if (taskType(config) !== 'standard') {
       if (!config.solutions?.length)
         throw new Error('No submissions configured');

@@ -5,6 +5,7 @@ import type { CheckerTest } from '../../polygon';
 import { PolymanError } from '../../errors';
 import { insideProblem } from '../utils';
 import { getResolvedTests } from '../testset';
+import { assertPolygonRules, resourceSizeError } from '../polygon-rules';
 import type { PolygonExport } from './task-export';
 
 export function emptyCheckerFields(test: Partial<CheckerTest>): string[] {
@@ -27,6 +28,13 @@ export function inspectPolygonUpload(
 ): string[] {
   const { config, directory } = plan;
   const warnings: string[] = [];
+  assertPolygonRules(config, directory);
+  const tooBig = resourceSizeError(
+    plan.resources
+      .filter(r => r.type === 'resource')
+      .map(r => Buffer.byteLength(r.content))
+  );
+  if (tooBig) throw new PolymanError(tooBig, 2);
   if (
     config.skipDuplicatedTestsValidation !== undefined &&
     typeof config.skipDuplicatedTestsValidation !== 'boolean'

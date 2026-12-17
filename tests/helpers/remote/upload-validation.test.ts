@@ -18,6 +18,7 @@ function fixture() {
   fs.writeFileSync(path.join(directory, '2.in'), '1 1\r\n');
   return {
     directory,
+    resources: [],
     config: {
       testsets: [
         {
