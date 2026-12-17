@@ -570,7 +570,9 @@ export async function diffProblem(
   taskExport?: PolygonExport
 ): Promise<ProblemDiff> {
   if (!taskExport && taskType(config) !== 'standard') {
-    const plan = preparePolygonExport(problemDir, config);
+    const plan = preparePolygonExport(problemDir, config, {
+      skipMissingInputs: true,
+    });
     try {
       return await diffProblem(
         sdk,

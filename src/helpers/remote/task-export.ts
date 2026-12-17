@@ -149,7 +149,12 @@ function sourceBundler(root: string, includeDirectories: string[]) {
 export function preparePolygonExport(
   problemDir: string,
   original: ConfigFile,
-  options: { attachments?: boolean; generators?: boolean } = {}
+  options: {
+    attachments?: boolean;
+    generators?: boolean;
+    /** Read-only previews: omit not-yet-generated inputs with a warning. */
+    skipMissingInputs?: boolean;
+  } = {}
 ): PolygonExport {
   const mode = taskType(original);
   const manualExport = options.generators !== true;
@@ -285,42 +290,52 @@ export function preparePolygonExport(
         const originals = new Map(
           (testset.manualTests ?? []).map(test => [test.index, test])
         );
-        testset.manualTests = resolved[position].map(test => {
+        testset.manualTests = resolved[position].flatMap(test => {
           const existing = originals.get(test.index);
           if (existing)
-            return {
-              ...existing,
-              input: path.relative(
-                problemDir,
-                insideProblem(problemDir, existing.input)
-              ),
-              ...(existing.output
-                ? {
-                    output: path.relative(
-                      problemDir,
-                      insideProblem(problemDir, existing.output)
-                    ),
-                  }
-                : {}),
-            };
+            return [
+              {
+                ...existing,
+                input: path.relative(
+                  problemDir,
+                  insideProblem(problemDir, existing.input)
+                ),
+                ...(existing.output
+                  ? {
+                      output: path.relative(
+                        problemDir,
+                        insideProblem(problemDir, existing.output)
+                      ),
+                    }
+                  : {}),
+              },
+            ];
           const input = insideProblem(
             problemDir,
             path.join('testsets', testset.name, `test${test.index}.txt`)
           );
-          if (!fs.existsSync(input))
-            invalid(
-              `generated input ${testset.name}/${test.index} is missing; run polyman generate --all before a read-only preview`
+          if (!fs.existsSync(input)) {
+            if (!options.skipMissingInputs)
+              invalid(
+                `generated input ${testset.name}/${test.index} is missing; run polyman generate --all before pushing tests`
+              );
+            result.warnings.push(
+              `generated input ${testset.name}/${test.index} is missing; run polyman generate --all for a complete comparison`
             );
+            return [];
+          }
           const filename = `polygon-export/manual/${position}/${test.index}.in`;
-          return {
-            index: test.index,
-            input: write(filename, fs.readFileSync(input, 'utf8')),
-            ...(test.group !== undefined ? { group: test.group } : {}),
-            ...(test.points !== undefined ? { points: test.points } : {}),
-            ...(test.useInStatements !== undefined
-              ? { useInStatements: test.useInStatements }
-              : {}),
-          };
+          return [
+            {
+              index: test.index,
+              input: write(filename, fs.readFileSync(input, 'utf8')),
+              ...(test.group !== undefined ? { group: test.group } : {}),
+              ...(test.points !== undefined ? { points: test.points } : {}),
+              ...(test.useInStatements !== undefined
+                ? { useInStatements: test.useInStatements }
+                : {}),
+            },
+          ];
         });
         delete testset.generatorScript;
       }
@@ -478,6 +493,10 @@ export function preparePolygonExport(
         if (group.points === undefined) continue;
         const members = tests.filter(t => t.group === group.name);
         if (!members.length) invalid(`scoring group ${group.name} is empty`);
+        if (group.scoring === 'minimum')
+          result.warnings.push(
+            `group ${group.name} uses scoring "minimum", which Polygon cannot represent; it will be all-or-nothing there`
+          );
         group.pointsPolicy = 'COMPLETE_GROUP';
         for (const [i, member] of members.entries())
           result.testPoints.push({

@@ -303,7 +303,7 @@ it('aggregates minimum/all-or-nothing groups separately from verdict tags', () =
   ];
   expect(scoreTaskResults(c, tests)).toEqual({ score: 60, maxScore: 100 });
   expect(matchesTaskTag('MA', tests)).toBe(false);
-  expect(matchesTaskTag('OK', tests)).toBe(true);
+  expect(matchesTaskTag('OK', tests)).toBe(false);
   expect(matchesTaskTag('WA', tests)).toBe(false);
   expect(matchesTaskTag('RJ', [{ ...tests[0], verdict: 'WA' }])).toBe(true);
   expect(matchesTaskTag('TO', [{ ...tests[0], verdict: 'WA' }])).toBe(false);

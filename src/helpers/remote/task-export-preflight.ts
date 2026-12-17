@@ -61,7 +61,7 @@ function execute(
       {
         cwd,
         timeout,
-        maxBuffer: 256 * 1024,
+        maxBuffer: 64 * 1024 * 1024,
         encoding: 'utf8',
         killSignal: 'SIGKILL',
       },

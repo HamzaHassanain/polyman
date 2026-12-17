@@ -214,7 +214,7 @@ export async function judgeTaskTest(
         },
       });
       if (fs.existsSync(transcript)) fs.copyFileSync(transcript, output);
-      else fs.writeFileSync(output, result.solution.stdout);
+      else fs.writeFileSync(output, '');
       // Check genuine judge failures before classifying the contestant. Ignore
       // only the SIGKILL this runner itself sent to a still-running peer.
       const judged =
@@ -269,7 +269,7 @@ export async function judgeTaskTest(
   }
 }
 
-/** Correct-but-suboptimal OK submissions may earn partial points; MA must earn full marks. */
+/** MA and OK must pass every test, as on Polygon. */
 export function matchesTaskTag(tag: SolutionTag, tests: TestResult[]): boolean {
   if (!tests.length) return false;
   const failures = tests.filter(t => t.verdict !== 'OK');
@@ -279,7 +279,7 @@ export function matchesTaskTag(tag: SolutionTag, tests: TestResult[]): boolean {
     case 'MA':
       return failures.length === 0;
     case 'OK':
-      return failures.every(t => t.verdict === 'PARTIAL');
+      return failures.length === 0;
     case 'WA':
       return (
         failures.every(

@@ -11,9 +11,16 @@ export const TASK_TYPES: readonly TaskType[] = [
 ];
 
 export function taskType(
-  config: Pick<ConfigFile, 'taskType' | 'interactive'>
+  config: Pick<ConfigFile, 'taskType' | 'interactive' | 'grader' | 'interactor'>
 ): TaskType {
-  return config.taskType ?? (config.interactive ? 'interactive' : 'standard');
+  // A bare `interactive: true` is the legacy Polygon flag (what pull writes):
+  // only a grader/interactor makes it the local interactive task type.
+  return (
+    config.taskType ??
+    (config.interactive && (config.grader || config.interactor)
+      ? 'interactive'
+      : 'standard')
+  );
 }
 
 function invalid(message: string): never {
@@ -78,7 +85,7 @@ export function validateTaskConfig(config: ConfigFile): void {
       }
     }
   }
-  if (config.interactive && mode !== 'interactive')
+  if (config.taskType && config.interactive && mode !== 'interactive')
     invalid('interactive flag conflicts with taskType');
   if (config.grader !== undefined) {
     if (

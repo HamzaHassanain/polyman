@@ -93,3 +93,46 @@ it.each([{ failures: [] }, { failures: ['earlier component failed'] }])(
     }
   }
 );
+
+it('leaves groups without points on Polygon defaults', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-group-default-'));
+  try {
+    for (let i = 1; i <= 2; i++)
+      fs.writeFileSync(path.join(directory, `${i}.in`), '1 1\n');
+    const sdk = {
+      getTests: vi.fn().mockResolvedValue([]),
+      deleteTests: vi.fn().mockResolvedValue(undefined),
+      clearScript: vi.fn().mockResolvedValue(undefined),
+      enableGroups: vi.fn().mockResolvedValue(undefined),
+      saveTest: vi.fn().mockResolvedValue(undefined),
+      enablePoints: vi.fn().mockResolvedValue(undefined),
+      saveTestGroup: vi.fn().mockResolvedValue(undefined),
+    };
+    const config = {
+      taskType: 'standard',
+      testsets: [
+        {
+          name: 'tests',
+          groupsEnabled: true,
+          manualTests: [
+            { input: '1.in', index: 1, group: 'samples' },
+            { input: '2.in', index: 2, group: 'main' },
+          ],
+          groups: [{ name: 'samples' }, { name: 'main', points: 100 }],
+        },
+      ],
+    } as ConfigFile;
+    await uploadTestsets(
+      sdk as unknown as PolygonSDK,
+      1,
+      directory,
+      config,
+      []
+    );
+    expect(sdk.saveTestGroup.mock.calls.map(call => call[2] as string)).toEqual(
+      ['main']
+    );
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});

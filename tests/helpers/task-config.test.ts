@@ -23,7 +23,16 @@ const config = (patch: Partial<ConfigFile> = {}): ConfigFile => ({
 describe('task configuration', () => {
   it('preserves batch defaults and honors the legacy interactive flag', () => {
     expect(taskType(config())).toBe('standard');
-    expect(taskType(config({ interactive: true }))).toBe('interactive');
+    // A bare Polygon `interactive: true` (what pull writes) stays standard.
+    expect(taskType(config({ interactive: true }))).toBe('standard');
+    expect(() =>
+      validateTaskConfig(config({ interactive: true }))
+    ).not.toThrow();
+    expect(
+      taskType(
+        config({ interactive: true, interactor: { source: 'i.cpp' } as never })
+      )
+    ).toBe('interactive');
   });
   it('rejects unknown and contradictory modes before execution', () => {
     expect(() =>
@@ -35,9 +44,9 @@ describe('task configuration', () => {
     expect(() => validateTaskConfig(config({ taskType: 'function' }))).toThrow(
       /grader/
     );
-    expect(() => validateTaskConfig(config({ interactive: true }))).toThrow(
-      /interactor|grader/
-    );
+    expect(() =>
+      validateTaskConfig(config({ taskType: 'interactive' }))
+    ).toThrow(/interactor|grader/);
     expect(() =>
       validateTaskConfig(
         config({

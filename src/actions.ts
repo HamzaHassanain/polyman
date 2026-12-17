@@ -1879,7 +1879,9 @@ export const remoteDiffAction = async (
       );
     }
 
-    taskExport = preparePolygonExport(problemDir, config);
+    taskExport = preparePolygonExport(problemDir, config, {
+      skipMissingInputs: true,
+    });
     const diff = await stepDiffProblem(
       stepNum++,
       sdk,
@@ -2158,6 +2160,7 @@ const remotePushSingleProblemAction = async (
     taskExport ??= preparePolygonExport(problemDir, originalConfig, {
       attachments: options?.attachments === true,
       generators: options?.generators === true,
+      skipMissingInputs: options?.dryRun === true || !(pushAll || pushTests),
     });
     if (pushTests || pushChecker)
       taskExport.warnings = [

@@ -14,6 +14,7 @@ import { testTextToRemote } from './test-text';
 import { LocalManualTest, LocalTestset, TestOptions } from '../../types';
 import { readScriptText, toPolygonScript } from '../script-parser';
 import { getResolvedTests } from '../testset';
+import { taskType } from '../task-config';
 import {
   emptyCheckerFields,
   localOnlyCheckerWarning,
@@ -704,8 +705,7 @@ export async function uploadTestsets(
       // linked task exports. Assign a group's maximum to its final test.
       if (
         failures.length === priorFailures &&
-        (config.taskType ??
-          (config.interactive ? 'interactive' : 'standard')) === 'standard' &&
+        taskType(config) === 'standard' &&
         testset.groups?.some(group => group.points !== undefined)
       ) {
         await sdk.enablePoints(problemId, true);
@@ -719,9 +719,18 @@ export async function uploadTestsets(
                 testPoints: position === members.length - 1 ? group.points : 0,
               });
           }
+          // Only groups that score by points get a default policy; others
+          // keep Polygon's setting unless Config.json names one.
+          const scored = group.points !== undefined;
+          const policy =
+            group.pointsPolicy ?? (scored ? 'COMPLETE_GROUP' : undefined);
+          const feedback =
+            group.feedbackPolicy ?? (scored ? 'COMPLETE' : undefined);
+          if (!scored && !policy && !feedback && !group.dependencies?.length)
+            continue;
           await sdk.saveTestGroup(problemId, testset.name, group.name, {
-            pointsPolicy: group.pointsPolicy ?? 'COMPLETE_GROUP',
-            feedbackPolicy: group.feedbackPolicy ?? 'COMPLETE',
+            ...(policy ? { pointsPolicy: policy } : {}),
+            ...(feedback ? { feedbackPolicy: feedback } : {}),
             dependencies: (group.dependencies ?? []).join(','),
           });
         }

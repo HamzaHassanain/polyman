@@ -128,6 +128,42 @@ function downloadedFiles(root: string): string[] {
   return files;
 }
 
+/** A Polygon download cannot reproduce task settings kept only locally (task
+ * type, graders, group scoring, generator scripts); carry them into the
+ * staged Config.json so installing it does not drop them. */
+function keepLocalSettings(staging: string, target: string): void {
+  const localFile = path.join(target, 'Config.json');
+  if (!fs.existsSync(localFile)) return;
+  const local = object(readJson(localFile), 'local Config.json');
+  const stagedFile = path.join(staging, 'Config.json');
+  const next = object(readJson(stagedFile), 'downloaded Config.json');
+  for (const key of ['taskType', 'grader', 'interactor', 'communication'])
+    if (local[key] !== undefined && next[key] === undefined)
+      next[key] = local[key];
+  const named = (value: unknown): Record<string, unknown>[] =>
+    Array.isArray(value) ? (value as Record<string, unknown>[]) : [];
+  for (const testset of named(next['testsets'])) {
+    const old = named(local['testsets']).find(
+      t => t['name'] === testset['name']
+    );
+    if (!old) continue;
+    if (
+      old['generatorScript'] !== undefined &&
+      testset['generatorScript'] === undefined
+    )
+      testset['generatorScript'] = old['generatorScript'];
+    for (const group of named(testset['groups'])) {
+      const oldGroup = named(old['groups']).find(
+        g => g['name'] === group['name']
+      );
+      for (const key of ['points', 'scoring'])
+        if (oldGroup?.[key] !== undefined && group[key] === undefined)
+          group[key] = oldGroup[key];
+    }
+  }
+  fs.writeFileSync(stagedFile, JSON.stringify(next, null, 2) + '\n');
+}
+
 /** Backup first, then replace files; roll back this problem if copying fails. */
 function installFiles(
   source: string,
@@ -252,6 +288,7 @@ export async function runCollectionPull(
         );
         if (config['problemId'] !== problem.problemId)
           invalid('Downloaded problemId does not match requested problem');
+        keepLocalSettings(staging, target);
         backedUp = installFiles(
           staging,
           target,

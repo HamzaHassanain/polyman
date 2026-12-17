@@ -112,6 +112,13 @@ it('fails before upload if generated inputs are unavailable instead of dropping 
     /generated input.*7.*generate/i
   );
 });
+it('read-only previews skip missing generated inputs with a warning', () => {
+  const { root, config } = fixture();
+  fs.rmSync(path.join(root, 'testsets/tests/test7.txt'));
+  const plan = preparePolygonExport(root, config, { skipMissingInputs: true });
+  exports.push(plan);
+  expect(plan.warnings.join()).toMatch(/generated input tests\/7 is missing/);
+});
 it('does not export unused generator programs for a manual-only testset', () => {
   const { root, config } = fixture();
   delete config.testsets![0].generatorScript;

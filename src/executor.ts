@@ -220,6 +220,9 @@ export class CommandExecutor {
     const exitOrder: ('solution' | 'judge')[] = [];
     const streamEndOrder: ('solution' | 'judge')[] = [];
     const acceptedExits = new Map<'solution' | 'judge', boolean>();
+    // Streams are piped between the peers, so stdout is never buffered (an
+    // exchange may be arbitrarily long); only a bounded stderr is kept.
+    const stderrOf = { solution: '', judge: '' };
     const start = (
       command: string,
       side: 'solution' | 'judge',
@@ -234,10 +237,14 @@ export class CommandExecutor {
           detached: process.platform !== 'win32',
           reject: false,
           stripFinalNewline: false,
-          maxBuffer: 16 * 1024 * 1024,
+          buffer: false,
           ...(options.cwd !== undefined ? { cwd: options.cwd } : {}),
         }
       );
+      child.stderr?.on('data', (chunk: Buffer | string) => {
+        if (stderrOf[side].length < 1024 * 1024)
+          stderrOf[side] += String(chunk);
+      });
       // Execa promises settle after stream draining, which may reverse the
       // observable completion order. Protocol causality follows stream EOF and native exit notifications.
       void child.once('exit', () => exitOrder.push(side));
@@ -294,14 +301,13 @@ export class CommandExecutor {
         raw.exitCode ?? 128 + (signal ? os.constants.signals[signal] : 0);
       const success = !raw.failed && exitCode === 0;
       const result: ExecutionResult = {
-        stdout: String(raw.stdout ?? ''),
-        stderr: String(raw.stderr ?? ''),
+        stdout: '',
+        stderr: stderrOf[side],
         exitCode,
         success,
         timedOut,
         memoryExceeded:
-          !timedOut &&
-          this.isMemoryError(exitCode, signal, String(raw.stderr ?? '')),
+          !timedOut && this.isMemoryError(exitCode, signal, stderrOf[side]),
         terminatedByPeer: peerStops.has(side) && signal === 'SIGKILL',
       };
       const accepted =

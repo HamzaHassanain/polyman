@@ -135,18 +135,24 @@ async function runValidator(
   }
 }
 
-/** Pass each test's actual group to testlib's validator.group(). */
-function validationContext(testsetName: string, index: number) {
+/** Pass each test's actual group to testlib's validator.group(). The script
+ * is expanded once per call, not once per test. */
+function validationContexts(testsetName: string) {
   const config = readConfigFile();
   const testset = config?.testsets?.find(t => t.name === testsetName);
-  const group = testset
-    ? getResolvedTests(testset, config.generators ?? []).find(
-        test => test.index === index
-      )?.group
-    : undefined;
-  return {
-    testset: testsetName,
-    ...(group !== undefined ? { group } : {}),
+  const groups = new Map<number, string | undefined>(
+    testset
+      ? getResolvedTests(testset, config.generators ?? [], process.cwd()).map(
+          test => [test.index, test.group]
+        )
+      : []
+  );
+  return (index: number) => {
+    const group = groups.get(index);
+    return {
+      testset: testsetName,
+      ...(group !== undefined ? { group } : {}),
+    };
   };
 }
 
@@ -190,7 +196,7 @@ export async function validateSingleTest(
         testFilePath,
         'VALID',
         undefined,
-        validationContext(testsetName, testIndex)
+        validationContexts(testsetName)(testIndex)
       );
       report.recordValidatedTest({
         testset: testsetName,
@@ -253,6 +259,7 @@ export async function validateTestset(
       throw new Error(`No test files found in testset: ${testsetName}`);
     }
 
+    const contextOf = validationContexts(testsetName);
     for (const { testFile, index } of tests) {
       const testFilePath = path.join(testsDir, testFile);
       try {
@@ -261,7 +268,7 @@ export async function validateTestset(
           testFilePath,
           'VALID',
           undefined,
-          validationContext(testsetName, index)
+          contextOf(index)
         );
         report.recordValidatedTest({
           testset: testsetName,
@@ -327,6 +334,7 @@ export async function validateGroup(
       throw new Error(`No tests found in group "${groupName}"`);
     }
 
+    const contextOf = validationContexts(testset.name);
     for (const testIndex of groupIndices) {
       const testFilePath = path.join(testsDir, `test${testIndex}.txt`);
       try {
@@ -336,7 +344,7 @@ export async function validateGroup(
           'VALID',
           undefined,
           groupName === 'all'
-            ? validationContext(testset.name, testIndex)
+            ? contextOf(testIndex)
             : { testset: testset.name, group: groupName }
         );
         report.recordValidatedTest({

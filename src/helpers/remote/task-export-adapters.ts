@@ -89,17 +89,12 @@ void polyman_registerInteraction(int argc, char** argv) {
 `
     : ''
 }
-void polyman_interactorQuitf(TResult verdict, const char* message, ...) {
-    if (verdict == _ok) tout << "\\nPOLYMAN_SCORE 1\\n";
-    quitf(verdict, "%s", message);
-}
 void polyman_interactorPoints(double fraction, const char*, ...) {
     if (!std::isfinite(fraction) || fraction < 0 || fraction > 1)
         quitf(_fail, "Invalid local interactor fraction");
     tout.precision(17); tout << "\\nPOLYMAN_SCORE " << fraction << '\\n';
     quitf(_ok, "Interaction completed");
 }
-#define quitf polyman_interactorQuitf
 #define quitp polyman_interactorPoints
 ${source}
 `;
@@ -110,7 +105,8 @@ export function transcriptChecker(): string {
 #include <cmath>
 int main(int argc, char** argv) {
     registerTestlibCmd(argc, argv);
-    std::string token; double score = -1;
+    // An interactor that finished with _ok and no score line earned full marks.
+    std::string token; double score = 1;
     while (!ouf.seekEof()) { token = ouf.readToken(); if (token == "POLYMAN_SCORE") score = ouf.readDouble(); }
     if (!std::isfinite(score) || score < 0 || score > 1) quitf(_fail, "Missing interaction score");
     if (score == 1) quitf(_ok, "Correct");
