@@ -473,10 +473,6 @@ async function diffStatements(
 
   for (const lang of Object.keys(remote)) {
     if (localLangs.has(lang)) continue;
-    if (lang === 'english' && config.removeEnglishStatement)
-      warnings.push(
-        'English statement will be removed after the Thai statement is uploaded'
-      );
     components.push({
       component: 'statement',
       name: lang,

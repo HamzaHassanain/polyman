@@ -19,48 +19,6 @@ afterEach(() => {
     fs.rmSync(root, { recursive: true, force: true });
 });
 
-it('creates a coded problem with its compact English title instead of the bare code', async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-code-title-'));
-  roots.push(root);
-  fs.writeFileSync(
-    path.join(root, 'Config.json'),
-    JSON.stringify({
-      name: 'c0004',
-      timeLimit: 1000,
-      memoryLimit: 256,
-      inputFile: 'stdin',
-      outputFile: 'stdout',
-      interactive: false,
-      statements: { english: { name: 'C0004 - Broken Numpad' } },
-      solutions: [],
-    })
-  );
-  const created: string[] = [];
-  vi.stubGlobal(
-    'fetch',
-    vi.fn((url: string, init: { body: URLSearchParams }) => {
-      const create = url.endsWith('/problem.create');
-      if (create) created.push(init.body.get('name')!);
-      const payload = {
-        status: 'OK',
-        result: create ? { id: 444, name: 'c0004-brokennumpad' } : [],
-      };
-      return Promise.resolve({
-        json: () => Promise.resolve(payload),
-        text: () => Promise.resolve(JSON.stringify(payload)),
-      });
-    })
-  );
-  await remotePushProblemAction(root, { info: true, yes: true });
-  expect(created).toEqual(['c0004-brokennumpad']);
-  expect(
-    JSON.parse(fs.readFileSync(path.join(root, 'Config.json'), 'utf8'))
-  ).toMatchObject({
-    name: 'c0004-brokennumpad',
-    problemId: 444,
-    statements: { english: { name: 'C0004 - Broken Numpad' } },
-  });
-});
 it('pushes the whole set through the real single-problem pipeline, continues after failure and reuses saved IDs', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-set-action-'));
   roots.push(root);

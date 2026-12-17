@@ -8,7 +8,6 @@ import path from 'path';
 import { CheckerTest, PolygonSDK, ValidatorTest } from '../../polygon';
 import type ConfigFile from '../../types';
 import { fmt } from '../../formatter';
-import { PolymanError } from '../../errors';
 import { report } from '../../report';
 import { insideProblem, isCppSource, logError, throwError } from '../utils';
 import { normalizeLineEndingsFromSystemToRemote } from './utils';
@@ -451,16 +450,6 @@ export async function uploadStatements(
   failures: string[] = []
 ): Promise<number> {
   let count = 0;
-  let thaiUploaded = false;
-  if (
-    config.removeEnglishStatement &&
-    (!config.statements?.['thai'] || config.statements['english'])
-  )
-    throw new PolymanError(
-      'removeEnglishStatement requires a Thai statement and no English statement in Config.json',
-      2
-    );
-
   if (!config.statements) return count;
 
   for (const [lang, statement] of Object.entries(config.statements)) {
@@ -482,7 +471,6 @@ export async function uploadStatements(
 
       await sdk.saveStatement(problemId, lang, statementData);
       count++;
-      if (lang === 'thai') thaiUploaded = true;
     } catch (error) {
       fmt.warning(
         `  ⚠️  Failed to upload statement for language: ${lang}: ${describeError(error)}`
@@ -491,24 +479,6 @@ export async function uploadStatements(
     }
   }
 
-  if (config.removeEnglishStatement && thaiUploaded) {
-    try {
-      const remote = await sdk.getStatements(problemId);
-      if (Object.hasOwn(remote, 'english')) {
-        await sdk.deleteStatement(problemId, 'english');
-        report.addAction({
-          component: 'statement',
-          name: 'english',
-          action: 'delete',
-          ok: true,
-        });
-        fmt.info('  Removed English statement from Polygon');
-      }
-    } catch (error) {
-      logError(error);
-      recordFailure(failures, 'remove English statement', error);
-    }
-  }
   return count;
 }
 

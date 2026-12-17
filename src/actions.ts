@@ -18,7 +18,6 @@ import {
 } from './helpers/task-config';
 import { runTaskSolutions } from './helpers/task-runner';
 import { prepareTaskJudging } from './helpers/task-workflow';
-import { polygonNameFromEnglish } from './authoring/tex';
 import { installLocalHeaders } from './helpers/testlib-download';
 import {
   loadProblemsetRemote,
@@ -41,7 +40,7 @@ import type { PolygonExport } from './helpers/remote/task-export';
 import { verifyPolygonExport } from './helpers/remote/task-export-preflight';
 import { inspectPolygonUpload } from './helpers/remote/upload-validation';
 import { verifyLocalBeforePush } from './helpers/remote/local-verification';
-import { readJson } from './authoring/files';
+import { readJson } from './helpers/safe-files';
 import type ConfigFile from './types';
 import {
   uploadPolygonTaskSupport,
@@ -2240,11 +2239,7 @@ const remotePushSingleProblemAction = async (
       const problemName = await stepGetValidProblemName(
         stepNum++,
         sdk,
-        polygonNameFromEnglish(
-          config.statements?.['thai']?.name ??
-            config.statements?.['english']?.name,
-          config.name
-        ),
+        config.name,
         { explicitName: options?.name }
       );
 

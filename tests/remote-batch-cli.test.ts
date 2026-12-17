@@ -99,7 +99,7 @@ it.each(['push', 'pull'])(
       viewSolution:async id=>{await job(id);return 'int main() {}';},
       getChecker:()=> 'std::wcmp.cpp',getValidator:()=> 'val.cpp',getValidatorTests:()=>[],
       viewFile:()=> '// validator',getFiles:()=>({resourceFiles:[],sourceFiles:[],auxFiles:[]}),
-      getStatements:()=>({thai:{name:'Problem'}}),viewGeneralDescription:()=>'',viewTags:()=>[],
+      getStatements:()=>({english:{name:'Problem'}}),viewGeneralDescription:()=>'',viewTags:()=>[],
       getScript:()=>'',getTests:()=>[{index:1,manual:true,input:'1 2\\n'}],
     };
     for(const [name,run] of Object.entries(methods))PolygonSDK.prototype[name]=async(...args)=>run(...args);

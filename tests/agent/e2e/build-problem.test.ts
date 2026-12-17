@@ -287,7 +287,9 @@ function validatorFiles(source: string): Record<string, string> {
 let tmp: string;
 
 beforeEach(() => {
-  tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pm-e2e-')));
+  tmp = fs.realpathSync.native(
+    fs.mkdtempSync(path.join(os.tmpdir(), 'pm-e2e-'))
+  );
 });
 
 afterEach(() => {

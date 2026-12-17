@@ -5,26 +5,13 @@
 - Add tagged push/commit progress and successful-section push caching, including
   coherent test replacement/scoring retries, JSON cached actions and `--force`.
 
-- Add `problemset drive-upload [target]` to arrange current PDFs/public ZIPs
-  for Drive, and `problemset output update [target]` to rebuild all local
-  release outputs. Protect managed files and keep bare PDFs for problems
-  without attachments.
-
 - Exclude `.out` answer files from local public attachment archives and opted-in
   Polygon attachment exports; include Windows `.bat` helpers in explicit exports.
-
-- PDF release filenames now use the complete coded English problem name from the
-  sixth `\begin{problem}` argument, ahead of legacy contest-header filenames.
-  PDF/ZIP release names remove whitespace; ZIPs use `<EnglishName>-Attachments.zip`.
-- New `problemset attachments zip [target]` command creates public per-problem
-  attachment ZIPs without a PDF build or LaTeX dependency; target defaults to `.`.
-
 
 - Polygon pushes now upload resolved testcase inputs manually by default, preserving
   indices, groups, points and local generation recipes. `--all` excludes generator
   programs/scripts; explicitly add `--generators` to opt into their upload. Dry-run
   previews use the same manual export without modifying local files.
-
 
 - Source/test pushes automatically regenerate/verify tests, run configured checker
   and validator self-tests, check upload inputs, and compile the exact export for
@@ -35,24 +22,18 @@
   use the explicit `skipDuplicatedTestsValidation` setting. Test deletion is
   never automatically retried after an ambiguous response.
 
-
 - Source/test pushes compile the exact staged C++ export before any remote
   mutation, checking the whole problemset first. The existing local compiler is
   sufficient; matching MinGW checks run when available. Failed builds stop the
   push with bounded diagnostics that omit private grader source excerpts.
 
-
 - Fix manual-only testset pushes: clear generation scripts through
   `problem.clearScript`, never empty/whitespace `saveScript` calls. Remove the
   duplicate group-disable request and reject empty SDK script saves locally.
-- Coded problem slugs include their title (`c0004-brokennumpad`). Import and
-  preparation use the coded TeX header; existing Polygon IDs and exact English
-  statement titles are preserved.
-
 - `remote push` accepts an ordered `Problemset.json` or its parent folder,
   pushes all listed problems, continues after member failures, and emits one
   aggregate JSON report. Retries reuse each child's saved Polygon ID.
-  Problemsets can register ordinary Config.json problems without a LaTeX manifest.
+  Problemsets register ordinary Config.json problems.
 
 - Export function, interactive, two-phase communication and output-only tasks
   through `remote push`: native linked grader resources, interactor/transcript
@@ -62,37 +43,10 @@
 - `download-testlib --from <directory>` installs a local `testlib.h` and optional
   `genlib.h` without downloading. Existing differing headers are preserved.
 
-- Current Thai stylesheet support for Overleaf `.tex` imports: optional
-  profile `stylesheet` overrides, bare `style` package binding, inferred
-  resource aliases and staged `\StyleResourcePath` redirection. Original
-  sources/packages remain unchanged.
 - Statement parsing recognizes semibold/code metadata wrappers and current
   headings, ignores literal `cppblock`/`filecontents` contents, respects
   literal scoped `NoExamples`, and imports literal file-based sample inputs
   without reading their answers. Score/limit tables remain authoring LaTeX.
-
-- Default PDF collection directory is now `pdf-output`. Collected filenames
-  use the sixth `\contestheader` argument, with safe filename/collision
-  validation and a legacy problem-ID fallback.
-- Overleaf samples import inputs only, including zero-byte empty `.in` files;
-  no answers are extracted into `.out` files. Input/output statement sections
-  are optional, and interaction text does not implicitly set task mode.
-
-- Problemset/group PDF builds now gather successful statement PDFs after the
-  batch, using the problemset-relative `pdfOutput` setting (default `pdf-output`).
-  Copies have stable problem-ID filenames, preserve unrelated files, protect
-  manual edits, and remove stale generated copies for failed builds. Editable
-  `pdfOutput` values survive reimports.
-
-- Native Overleaf authoring: import a group, problemset, or problem through a
-  versioned JSON configuration, retaining complete LaTeX/resource bundles and
-  extracting supported statement sections and literal samples. Import never
-  compiles and does not require a LaTeX installation. Managed-file hashes
-  protect local edits during explicit `--update` imports.
-- Explicit `pdf-compile <target>` and group/problemset/problem `build` commands
-  use local XeLaTeX, temporary path redirection, per-problem logs, timeouts,
-  and accurate batch failure reports. Package resources travel with imported
-  problems. Missing engines/packages/fonts are reported, not installed.
 
 - polyman needs Node.js 22.12 or newer. Node 20 is end of life since April 2026, and Ink 8 (the chat UI) and chalk 6 need Node 22. The chat moves to Ink 8, with the same keys and look (GitHub PR 148).
 - New `polyman remote diff <dir>` compares a local problem with its Polygon copy and prints one line per component: `same`, `changed`, `local-only` (a push would upload it) or `remote-only` (a push would leave it alone). `--json` puts the list in a report with a `changes` count, and finding differences is not a failure: it still exits 0. It reads the files through the same code `push` uploads from, so the Java class rename, the generator script rewrite and the line-ending normalization are all already in the text it compares, and local `LF` against Polygon `CRLF` counts as the same file. Nothing is uploaded, downloaded to disk or written to `Config.json`. A solution whose tag changed counts as `changed`, since a push sends the tag too. Generated test contents, `sourceType`, limits, problem tags, the title and test groups are not compared, and a testset that exists only on Polygon cannot be detected because the API does not list them; each such gap is a `warnings` line. A problem with no `problemId` is not on Polygon yet, so it exits 2 and points at `--dry-run`. A problem Polygon cannot read at all exits 4 (GitHub #10).
@@ -161,13 +115,3 @@
   and judge output directories or stored/deflated output ZIPs without execution.
 - Preserve normalized partial scores and aggregate group minimum/all-or-nothing
   scores in JSON verification reports; propagate judge failures separately.
-- Preserve explicit task modes in Overleaf imports and reject unsupported export
-  shapes before any Polygon mutation.
-- Exercise C0001–C0005 with reference/adversarial submissions and sample attachments.
-
-### Automated preparation defaults
-
-- Add `prepare <target> --verify` to normalize whole collections to `.in`/`.out`,
-  copy complete coded English names from TeX, and run all configured checks.
-- Default Overleaf imports to name-only English statement metadata; import body
-  sections and examples only with explicit `--statement-content`.

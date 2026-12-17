@@ -57,7 +57,7 @@ export function inside(root: string, relative: string): string {
   if (
     path.isAbsolute(relative) ||
     /^[A-Za-z]:/.test(relative) ||
-    relative.includes('\\')
+    (path.sep === '/' && relative.includes('\\'))
   )
     return invalid(`Expected relative path: ${relative}`);
   const target = path.resolve(root, relative);

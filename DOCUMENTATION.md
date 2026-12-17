@@ -1,8 +1,7 @@
-# Polyman technical documentation
+**Complete Technical Reference for Polyman CLI Tool**
 
-This reference describes the workspace edition of Polyman 3.1.0. It covers the
-TypeScript CLI, Overleaf authoring, local judging, release builds, and Polygon
-synchronization. See the [user guide](GUIDE.md) for commands and configuration examples.
+A TypeScript-based CLI tool for Codeforces problem setters that automates problem preparation workflows including test generation, validation, solution verification, and checker integration.
+
 
 ---
 
@@ -16,7 +15,6 @@ synchronization. See the [user guide](GUIDE.md) for commands and configuration e
 6. [Execution Engine](#execution-engine)
 7. [Formatter System](#formatter-system)
 8. [Configuration Schema](#configuration-schema)
-   - [Authoring and releases](#authoring-and-releases)
    - [Task judging](#task-judging)
 9. [Compilation Pipeline](#compilation-pipeline)
 10. [Validation System](#validation-system)
@@ -46,35 +44,64 @@ synchronization. See the [user guide](GUIDE.md) for commands and configuration e
 
 ## Architecture Overview
 
-Polyman routes authoring, local judging, and Polygon sync through one CLI.
-Authoring commands run directly in the CLI process. The push preflight runs the
+Polyman follows a layered architecture:
+
+```
+┌─────────────────────────────────────┐
+│     CLI Layer (cli.ts)              │
+│     Commander.js command parsing    │
+└─────────────────────────────────────┘
+              ↓
+┌─────────────────────────────────────┐
+│     Action Layer (actions.ts)       │
+│     High-level workflow orchestration│
+└─────────────────────────────────────┘
+              ↓
+┌─────────────────────────────────────┐
+│     Helper Layer (helpers/)         │
+│     Domain-specific logic modules   │
+└─────────────────────────────────────┘
+              ↓
+┌─────────────────────────────────────┐
+│     Execution Engine (executor.ts)  │
+│     Process management & I/O        │
+└─────────────────────────────────────┘
+              ↓
+┌─────────────────────────────────────┐
+│     Formatter (formatter.ts)        │
+│     Terminal output styling         │
+└─────────────────────────────────────┘
+```
+
+---
+
+Polyman routes local judging and Polygon sync through one CLI.
+The push preflight runs the
 existing local verification commands in child processes. Remote jobs share the
 CLI but have independent SDK queues and report state.
 
 ```mermaid
 flowchart LR
-    CLI["cli.ts: command parsing"] --> Authoring["authoring/commands.ts"]
-    CLI --> Actions["actions.ts and steps.ts"]
-    Authoring --> Assets["Import, TeX builds, release output"]
-    Authoring --> Actions
+    CLI["cli.ts: command parsing"] --> Actions["actions.ts and steps.ts"]
     Actions --> Judge["Local test and judge helpers"]
     Actions --> Remote["Remote plans and export helpers"]
     Judge --> Exec["executor.ts"]
     Remote --> Exec
     Remote --> SDK["PolygonSDK"]
     Actions --> Reports["Formatter and JSON reports"]
-    Authoring --> Reports
 ```
+
+---
 
 ## Core Components
 
-The CLI entry point is `src/cli.ts`. Commander parses argv and delegates to `src/actions.ts` or the commands registered by `src/authoring/commands.ts`. See [GUIDE.md - CLI Commands Reference](GUIDE.md#cli-commands-reference) for user-facing command descriptions, or read `src/cli.ts` for the wiring.
+The CLI entry point is `src/cli.ts`. It uses Commander.js to parse argv and delegate to action functions in `src/actions.ts`. See [GUIDE.md - CLI Commands Reference](GUIDE.md#cli-commands-reference) for user-facing command descriptions, or read `src/cli.ts` for the wiring.
 
 ---
 
 ## Type System
 
-Problem configuration, Polygon API types, and JSON reports live in `src/types.d.ts`. Authoring manifests and import profiles live in `src/authoring/types.ts`. The key problem types are `ConfigFile` (the on-disk Config.json schema), `LocalSolution`, `LocalGenerator`, `LocalChecker`, `LocalValidator`, `LocalTestset`, plus `SolutionTag` and the source-type unions for C++/Java/Python. See `src/types.d.ts` for the full definitions and JSDoc, or [GUIDE.md - Configuration Reference](GUIDE.md#configuration-file-reference) for usage.
+All TypeScript types live in `src/types.d.ts`. The key shapes are `ConfigFile` (the on-disk Config.json schema), `LocalSolution`, `LocalGenerator`, `LocalChecker`, `LocalValidator`, `LocalTestset`, plus `SolutionTag` and the source-type unions for C++/Java/Python. See `src/types.d.ts` for the full definitions and JSDoc, or [GUIDE.md - Configuration Reference](GUIDE.md#configuration-file-reference) for usage.
 
 ---
 
@@ -86,7 +113,7 @@ Action functions in `src/actions.ts` orchestrate workflows by composing helpers.
 
 ## Helper Modules
 
-Each helper module owns a single domain. Use this section to find the source module responsible for each part of the CLI.
+Each helper module owns a single domain. Function-level documentation is on TypeDoc; this section lists the responsibility of each module so contributors know where to look.
 
 - **`src/helpers/utils.ts`** — Cross-cutting utilities: config file reading, directory management, C++ and Java compilation, error logging, and the shared exit/throw helpers used by every action.
 - **`src/helpers/generator.ts`** — Generator compilation and test file production. Drives Polygon-format scripts: parses, resolves to concrete test indices, then runs each generator (or copies each manual test) into the testset's output directory.
@@ -99,7 +126,7 @@ Each helper module owns a single domain. Use this section to find the source mod
 - **`src/helpers/script-parser.ts`** — Parses Polygon-format generation scripts (`gen [args] > N|$|{indices}`, FreeMarker comments and `<#list>` loops, `<#-- @group X -->` headers) and resolves them, together with `manualTests[]`, into a flat list of test-production instructions with concrete indices.
 - **`src/helpers/remote/`** — Polygon integration. `pulling.ts` and `pushing.ts` implement the per-component download/upload steps; `utils.ts` handles credentials, line-ending normalization, and problem-id extraction; `viewer.ts` formats `polyman remote view` output.
 
-For the source-level API reference, run `npm run docs` from this checkout.
+For function-level docs see TypeDoc at https://hamzahassanain.github.io/polyman/ (or run `npm run docs` locally).
 
 ---
 
@@ -224,43 +251,11 @@ checks task-specific combinations in
 manifest shape, paths, duplicate entries, and the configuration fields needed
 for the selected operation. See the [configuration reference](GUIDE.md#configuration-file-reference).
 
-### Authoring and releases
-
-| File | Responsibility |
-| --- | --- |
-| `polyman-import.json` | Source project, selected sets, LaTeX profiles, and per-problem overrides |
-| `Group.json` | Ordered registrations of problemsets |
-| `Problemset.json` | Ordered registrations of problems and optional `pdfOutput` |
-| `Latex.json` | Local TeX entry, resource snapshot paths, and compilation aliases |
-| `Config.json` | Judge tools, limits, statements, solutions, tests, and optional Polygon ID |
-
-`authoring/config.ts` loads import profiles. `tex.ts` parses the TeX title and
-problem arguments. `importer.ts` plans changes, checks collisions, and tracks
-managed files via `.polyman-import-state.json`. Imports preserve source names
-and snapshots and default to Thai metadata with the complete coded English title.
-`--statement-content` opts into body sections and sample inputs. The importer
-does not invoke XeLaTeX.
-
-`authoring/prepare.ts` checks all planned filename changes before applying them.
-It standardizes manual `.in` and `.out` references and migrates statement
-metadata to Thai. The CLI can then run the existing verifier for each member
-with `prepare --verify`.
-
-`compiler.ts` runs XeLaTeX against a staged copy of the imported source. It
-applies path aliases in that copy, keeps the original source, and records
-per-problem results. `gather.ts` collects PDFs and public ZIPs into
-`output/pdfs/` and `output/attachements/` by default. Release filenames use
-the coded English title with whitespace removed. `drive-upload.ts` organizes
-those releases under `output/drive-upload/` and verifies their receipts before
-copying. The receipt files identify managed outputs and protect edited or
-unmanaged files from replacement.
-
 ### Task judging
 
 `task-config.ts` resolves and validates `standard`, `function`, `interactive`,
 `communication`, and `output-only`. Legacy `interactive: true` selects the
-interactive mode when `taskType` is absent. Imports use explicit task mode
-settings. `task-workflow.ts` prepares generated cases and judge tools,
+interactive mode when `taskType` is absent. `task-workflow.ts` prepares generated cases and judge tools,
 `task-compile.ts` builds linked submissions, and `task-runner.ts` runs and
 scores cases. Standard tasks retain the existing batch pipeline.
 
@@ -444,6 +439,30 @@ Polyman provides comprehensive integration with the Codeforces Polygon system th
 
 ### Polygon SDK
 
+**Location:** `src/polygon.ts`
+
+The Polygon SDK is a complete TypeScript implementation of the Polygon API v1, providing type-safe methods for all Polygon operations.
+
+#### SDK Architecture
+
+```typescript
+class PolygonSDK {
+  private apiKey: string;
+  private apiSecret: string;
+  private baseUrl: string;
+
+  constructor(config: PolygonConfig) {
+    this.apiKey = config.apiKey;
+    this.apiSecret = config.apiSecret;
+    this.baseUrl = config.baseUrl || 'https://polygon.codeforces.com/api';
+  }
+
+  // 54+ API methods for complete Polygon integration
+}
+```
+
+The SDK exposes 50+ methods grouped under Problem Management, Statements, Solutions, Checker & Validator, Generators, Tests, Metadata, Packages, and Contests. See `src/polygon.ts` for the full method signatures and JSDoc, or TypeDoc for the rendered API.
+
 [`src/polygon.ts`](src/polygon.ts) implements the Polygon API endpoints used
 by the CLI. It signs requests, sends URL-encoded POST bodies, and handles JSON
 envelopes and raw file downloads. Each SDK instance queues its own requests.
@@ -458,22 +477,207 @@ retry allowlist.
 
 ### API Authentication
 
-`remote register` writes `~/.polyman/api_key` and
-`~/.polyman/secret_key`. `readCredentials()` reads both files, trims them, and
-reports missing or empty credentials as an environment error. Credential files
-belong outside tracked problem configuration.
+Polygon API uses SHA-512 signature-based authentication.
 
-The SDK adds the API key and Unix timestamp to the parameters, sorts them, then
-computes the signature using the six-character random prefix, method name, sorted
-parameter string, and secret.
+#### Authentication Flow
 
-```text
-apiSig = prefix + SHA512(prefix + "/" + method + "?" + params + "#" + secret)
-```
+1. **API Credentials:**
 
-See [Polygon API authorization](https://codeforces.github.io/polygon-misc/API#authorization).
+   ```typescript
+   {
+     apiKey: 'your-api-key',
+     apiSecret: 'your-api-secret'
+   }
+   ```
+
+2. **Request Signing:**
+
+   ```typescript
+   // Generate 6-character random prefix
+   const rand = generateRandomString(6);
+
+   // Sort parameters alphabetically
+   const sortedParams = Object.keys(params).sort();
+
+   // Build signature string
+   const sigString = `${rand}/${methodName}?${paramString}#${apiSecret}`;
+
+   // Compute SHA-512 hash
+   const hash = crypto.createHash('sha512').update(sigString).digest('hex');
+
+   // Final signature
+   const apiSig = rand + hash;
+   ```
+
+3. **Request Parameters:**
+   - `apiKey` - Your API key
+   - `time` - Current Unix timestamp
+   - `apiSig` - Computed signature
+   - Method-specific parameters
+
+4. **API Call:**
+
+   ```
+   POST https://polygon.codeforces.com/api/{method}
+   Content-Type: application/x-www-form-urlencoded
+
+   apiKey=xxx&time=xxx&apiSig=xxx&problemId=xxx&...
+   ```
+
+#### Security Considerations
+
+- API credentials stored in `~/.polyman/api_key` and `~/.polyman/secret_key`
+- File permissions set to 600 (owner read/write only)
+- Credentials never logged or displayed
+- Signature includes timestamp to prevent replay attacks
+- Each request has unique random prefix
 
 ### Remote Operations Flow
+
+#### Pull Operation Flow
+
+```
+User Command
+    ↓
+polyman remote pull 123456 ./my-problem
+    ↓
+remotePullProblemAction
+    ↓
+┌────────────────────────────────────┐
+│ Step 1: Read Credentials           │
+│ - Load from ~/.polyman/            │
+└────────────────────────────────────┘
+    ↓
+┌────────────────────────────────────┐
+│ Step 2: Initialize SDK              │
+│ - Create PolygonSDK instance        │
+│ - Configure authentication          │
+└────────────────────────────────────┘
+    ↓
+┌────────────────────────────────────┐
+│ Step 3: Fetch Problem Info          │
+│ - Get limits, I/O files             │
+│ - Get problem metadata              │
+└────────────────────────────────────┘
+    ↓
+┌────────────────────────────────────┐
+│ Step 4: Create Directory            │
+│ - Create problem directory          │
+│ - Create subdirectories             │
+└────────────────────────────────────┘
+    ↓
+┌────────────────────────────────────┐
+│ Step 5: Download Components         │
+│ ┌──────────────────────────────┐   │
+│ │ Solutions (parallel)         │   │
+│ │ Checker + tests              │   │
+│ │ Validator + tests            │   │
+│ │ Generators                   │   │
+│ │ Statements (all languages)   │   │
+│ │ Tests (parallel fetch)       │   │
+│ │ Metadata                     │   │
+│ └──────────────────────────────┘   │
+│ - Normalize line endings (→ Unix)   │
+└────────────────────────────────────┘
+    ↓
+┌────────────────────────────────────┐
+│ Step 6: Generate Config.json        │
+│ - Build complete configuration      │
+│ - Include all metadata              │
+└────────────────────────────────────┘
+    ↓
+Success! Problem ready for local work
+```
+
+#### Push Operation Flow
+
+```
+User Command
+    ↓
+polyman remote push ./my-problem
+    ↓
+remotePushProblemAction
+    ↓
+┌────────────────────────────────────┐
+│ Step 1: Read Credentials           │
+└────────────────────────────────────┘
+    ↓
+┌────────────────────────────────────┐
+│ Step 2: Initialize SDK              │
+└────────────────────────────────────┘
+    ↓
+┌────────────────────────────────────┐
+│ Step 3: Read Config.json            │
+│ - Get problem ID                    │
+│ - Get all configurations            │
+└────────────────────────────────────┘
+    ↓
+┌────────────────────────────────────┐
+│ Step 4: Update Problem Info         │
+│ - Upload time/memory limits         │
+│ - Upload I/O file settings          │
+└────────────────────────────────────┘
+    ↓
+┌────────────────────────────────────┐
+│ Step 5-11: Upload Components        │
+│ ┌──────────────────────────────┐   │
+│ │ Solutions with tags          │   │
+│ │ Checker + set active         │   │
+│ │ Validator + tests + set      │   │
+│ │ Generators                   │   │
+│ │ Statements (all languages)   │   │
+│ │ Metadata                     │   │
+│ │ Testsets:                    │   │
+│ │   - Clear existing           │   │
+│ │   - Enable groups            │   │
+│ │   - Upload tests (parallel)  │   │
+│ │   - Upload script            │   │
+│ └──────────────────────────────┘   │
+│ - Normalize line endings (→ Win)    │
+└────────────────────────────────────┘
+    ↓
+Success! Changes uploaded to Polygon
+(Don't forget to commit!)
+```
+
+#### Performance Optimizations
+
+**Parallel Test Operations:**
+
+Both pull and push operations fetch/upload manual tests in parallel for significant performance improvements:
+
+**Pull (Parallel Fetch):**
+
+```typescript
+// Fetch test metadata without inputs (fast)
+const tests = await sdk.getTests(problemId, testsetName, true);
+const manualTests = tests.filter(t => t.manual);
+
+// Fetch all inputs in parallel
+const promises = manualTests.map(test =>
+  sdk.getTestInput(problemId, testsetName, test.index)
+);
+const results = await Promise.all(promises);
+```
+
+**Push (Parallel Upload):**
+
+```typescript
+// Create upload promises for all manual tests
+const promises = manualTests.map(test =>
+  sdk.saveTest(problemId, testsetName, index, input, options)
+);
+
+// Upload all in parallel
+await Promise.all(promises);
+```
+
+**Performance Impact:**
+
+- 50 manual tests: ~50 seconds sequential → ~2 seconds parallel
+- 100 manual tests: ~100 seconds sequential → ~3 seconds parallel
+
+The diagrams above show the basic sequence. Current defaults differ in places (manual test upload, generators opt-in, preflight verification); the sections below describe the present behavior.
 
 #### Pull and recovery
 
@@ -504,7 +708,7 @@ the plan without deletion. `--include-backups` also expires the retained copies.
    resulting ID. It then uploads the selected components. By default,
    `pushing.ts` replaces testsets with resolved manual inputs, clearing stale
    scripts and tests first. Generator uploads and public materials have separate
-   opt-in flags. Keep workspace public materials local.
+   opt-in flags.
 4. `push-cache.ts` fingerprints staged source bytes and configuration by
    component. Reuse requires a matching account, problem ID, and remote revision
    checkpoint. Test replacement and scoring are recorded together. A fingerprint
@@ -692,10 +896,9 @@ See [GUIDE.md - Directory Structure](GUIDE.md#directory-structure) for the canon
 ### Building from Source
 
 ```bash
-# From the Task Workspace root:
-git submodule update --init --recursive
-cd polyman-source
-npm ci
+git clone https://github.com/HamzaHassanain/polyman.git
+cd polyman
+npm install
 npm run build
 npm link
 ```
@@ -705,8 +908,7 @@ npm link
 **Entry Points:**
 
 - `src/cli.ts` - CLI commands
-- `src/actions.ts` - Local judge and Polygon actions
-- `src/authoring/commands.ts` - Import, preparation, release and log cleanup commands
+- `src/actions.ts` - Action functions
 
 **Core Logic:**
 
@@ -739,9 +941,9 @@ npm link
 
 **New Command:**
 
-1. Add orchestration in the action or authoring layer and put domain logic in its helper.
-2. Register the command and its flags in the corresponding CLI module.
-3. Cover the normal CLI path with a focused test. Compare the documented options with the compiled help.
+1. Add action function in `src/actions.ts`
+2. Register command in `src/cli.ts`
+3. Document in README and DOCUMENTATION
 
 **New Helper Module:**
 
@@ -788,9 +990,7 @@ See `eslint.config.js` for linting rules.
 
 ## API Reference
 
-Run `npm run docs` from the local checkout and open `docs/index.html` for the
-generated TypeDoc reference. Local source links in this document point to the
-workspace's extensions.
+TypeDoc generates the full API reference: https://hamzahassanain.github.io/polyman/. Key entry points: `src/cli.ts` (commands), `src/actions.ts` (orchestration), `src/polygon.ts` (Polygon SDK), `src/types.d.ts` (types).
 
 ---
 
@@ -809,17 +1009,47 @@ use the configured problem concurrency limit.
 
 ### Platform Differences
 
-Linux is the workspace's default for judge and preflight testing. Resource
+Linux is the default for judge and preflight testing. Resource
 limiting depends on the platform and execution mode. The export preflight
 reports its compile coverage and can probe an available matching MinGW target.
 Local builds cannot reproduce the whole Polygon compiler environment. Polygon
 package verification checks the server-side export.
 
+**Linux:**
+
+- Full support for memory limiting
+- Recommended platform
+
+**macOS:**
+
+- Memory limiting not supported
+- Warning shown when memory limit specified
+
+**Windows:**
+
+- Memory limiting not supported
+- Requires MinGW or WSL for C++ compilation
+
+### Security
+
+- **Command Injection:** Uses `spawn` with `shell: true`; sanitize user input if accepting external configs
+- **File System:** Direct file operations; validate paths to prevent directory traversal
+
+### Future Enhancements
+
+- Parallel test execution
+- Windows native memory limiting
+- Progress bars for long operations
+- Config validation schema
+- Interactive mode
+
+---
+
 ### File and process boundaries
 
-Authoring and collection operations check that manifest paths stay under the
+Collection operations check that manifest paths stay under the
 intended root and reject symlinks on managed paths. Pull stages before installing
-a member, and release builders use receipts to identify files they own.
+a member.
 Interactive and phased modes isolate process I/O and working directories.
 Use a contest judge with OS sandboxing for untrusted submissions.
 
@@ -827,7 +1057,8 @@ Use a contest judge with OS sandboxing for untrusted submissions.
 
 ## Related Documentation
 
-- [User guide](GUIDE.md)
+- **User Guide:** `README.md`
+- **Template Guide:** `GUIDE.md`
 - [Configuration schema](template/Config.schema.json)
 - **Testlib Documentation:** [testlib on GitHub](https://github.com/MikeMirzayanov/testlib)
 - **Polygon System:** [Codeforces Polygon](https://polygon.codeforces.com/)
@@ -838,3 +1069,7 @@ Use a contest judge with OS sandboxing for untrusted submissions.
 ## License
 
 MIT License - See `LICENCE` file for details.
+
+---
+
+**This technical documentation is auto-generated alongside TypeDoc API documentation. For the latest version, visit the [online documentation](https://hamzahassanain.github.io/polyman/).**

@@ -6,6 +6,7 @@
  * This is the main entry point when running polyman from the terminal.
  */
 
+import { clearLogs } from './helpers/clearlog';
 import './node-version-check';
 import { parseBatchSize } from './helpers/remote/batch';
 import { Argument, Command } from 'commander';
@@ -47,7 +48,6 @@ import { configureTerminal } from './terminal';
 import { PolymanError, exitCodeFor } from './errors';
 import { fmt } from './formatter';
 import { resolveTheme, type Theme } from './theme';
-import { registerAuthoringCommands } from './authoring/commands';
 
 configureTerminal();
 
@@ -89,8 +89,6 @@ program
 const NO_CACHE_DESCRIPTION =
   'Recompile every source instead of reusing cached binaries';
 
-registerAuthoringCommands(program);
-
 // ============================================================================
 // LOCAL COMMANDS
 // ============================================================================
@@ -113,6 +111,26 @@ program
   .action((directory: string, options: { json?: boolean }) => {
     createTemplateAction(directory, { json: options.json === true });
   });
+
+program
+  .command('clearlog [target]')
+  .description('Clear routine logs under a group, problemset or problem')
+  .option('--dry-run', 'Preview without deleting')
+  .option('--include-backups', 'Also clear every pull recovery copy')
+  .option('--json', 'Print a JSON report to stdout')
+  .action(
+    (
+      target: string | undefined,
+      options: { dryRun?: boolean; includeBackups?: boolean; json?: boolean }
+    ) => {
+      const report = clearLogs(target ?? '.', options);
+      if (options.json) console.log(JSON.stringify(report, null, 2));
+      else
+        console.log(
+          `Matched ${report.matchedFiles} log file(s); removed ${report.removedFiles}.`
+        );
+    }
+  );
 
 /**
  * Command: download-testlib

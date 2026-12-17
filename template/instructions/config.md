@@ -116,11 +116,6 @@ with `.out`. `checker.needsAnswer=false` is for self-contained checkers only.
 Groups can declare local `points` and `scoring` (`minimum`/`all-or-nothing`).
 These extensions are for local judging and currently cannot be pushed to Polygon.
 
-Default statement language is `thai`. Keep only coded title metadata unless the
-user requests body/examples. `removeEnglishStatement: true` removes a previously
-uploaded English statement after Thai saves; do not configure English with it.
-
-
 `skipDuplicatedTestsValidation` defaults to false. Set it to true only when repeated
 inputs are intentional (for example, more required trials than distinct values in
 a tiny subtask). Polyman maps it to Polygon's problem setting before uploading tests.

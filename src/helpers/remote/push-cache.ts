@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { inside, object, readJson } from '../../authoring/files';
+import { inside, object, readJson } from '../safe-files';
 import { readPolymanVersion, report } from '../../report';
 import type { PolygonExport } from './task-export';
 import { remoteProgress } from './progress';
@@ -113,7 +113,6 @@ export function pushFingerprint(
       case 'statements':
         value = [
           c.name,
-          c.removeEnglishStatement,
           c.statements,
           Object.values(c.statements ?? {}).map(s =>
             STATEMENT_SECTIONS.map(section => file(s[section]))

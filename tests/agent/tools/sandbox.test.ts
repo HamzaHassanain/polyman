@@ -9,7 +9,9 @@ let base: string;
 let root: string;
 
 beforeEach(() => {
-  base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pm-sbx-')));
+  base = fs.realpathSync.native(
+    fs.mkdtempSync(path.join(os.tmpdir(), 'pm-sbx-'))
+  );
   root = path.join(base, 'pairs');
   fs.mkdirSync(path.join(root, 'solutions'), { recursive: true });
   fs.writeFileSync(path.join(root, 'Config.json'), '{}');

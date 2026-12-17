@@ -128,7 +128,7 @@
     },
     "statements": {
       "type": "object",
-      "description": "Statements keyed by Polygon language name. Thai is the default; keep the full coded title.",
+      "description": "One entry per statement language, keyed by Polygon language name (\"english\", \"russian\", ...).",
       "additionalProperties": {
         "$ref": "#/definitions/StatementConfig"
       }
@@ -197,11 +197,6 @@
           }
         }
       }
-    },
-    "removeEnglishStatement": {
-      "type": "boolean",
-      "default": true,
-      "description": "After a successful Thai statement upload, remove the existing English statement. Requires Thai and no English in statements."
     },
     "attachmentsRequired": {
       "type": "boolean",

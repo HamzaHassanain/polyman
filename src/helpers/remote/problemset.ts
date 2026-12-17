@@ -9,7 +9,7 @@ import {
   object,
   readJson,
   string,
-} from '../../authoring/files';
+} from '../safe-files';
 import { exitCodeFor } from '../../errors';
 import { fmt } from '../../formatter';
 import { readPolymanVersion, report } from '../../report';

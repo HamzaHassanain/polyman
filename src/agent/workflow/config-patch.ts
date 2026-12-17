@@ -649,12 +649,6 @@ async function dropNow(
     }
   }
 
-  if (
-    dropped.statements.includes('thai') &&
-    config['removeEnglishStatement'] === true
-  )
-    delete config['removeEnglishStatement'];
-
   const count =
     dropped.solutions.length +
     dropped.manualTests.length +

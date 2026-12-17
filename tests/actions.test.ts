@@ -32,8 +32,8 @@ vi.mock('../src/helpers/remote/task-export-preflight', () => ({
     checks: [],
   }),
 }));
-vi.mock('../src/authoring/files', async original => ({
-  ...(await original<typeof import('../src/authoring/files')>()),
+vi.mock('../src/helpers/safe-files', async original => ({
+  ...(await original<typeof import('../src/helpers/safe-files')>()),
   readJson: () => steps.stepReadConfig(0, '/mock/cwd/prob'),
 }));
 

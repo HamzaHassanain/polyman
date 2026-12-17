@@ -494,7 +494,6 @@ interface ConfigFile {
   attachmentsRequired?: boolean;
 
   // Statements
-  removeEnglishStatement?: boolean;
   statements: {
     [language: string]: StatementConfig;
   };

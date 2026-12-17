@@ -8,7 +8,7 @@ import {
   object,
   readJson,
   string,
-} from '../../authoring/files';
+} from '../safe-files';
 import { exitCodeFor } from '../../errors';
 import { readPolymanVersion, report } from '../../report';
 import type { ProblemsetPullReport, RemotePullOptions } from '../../types';

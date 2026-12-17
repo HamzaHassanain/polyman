@@ -76,33 +76,6 @@ scores. A validator is optional for these modes; an interactor replaces a checke
 Keep public sample attachments separate from private managers and jury data. See
 the main Polyman GUIDE's task-modes chapter for the configuration and protocol.
 
-## Statement and file defaults
-
-Use `.in` and `.out` for manual input/answer pairs. Statement metadata should
-use Thai metadata containing only the full coded title (and UTF-8 encoding) unless content is explicitly
-requested. Copy the entire English name, including its code, from the sixth
-`problem` argument in the `.tex`. `polyman prepare <target> --verify` performs
-these updates across a collection and verifies every configured problem.
-
-Statement default: Thai (`thai`), with the complete coded TeX title and no English
-entry. Keep name-only metadata unless body/examples are explicitly requested.
-`removeEnglishStatement: true` removes English remotely only after Thai saves.
-
-User problem rules: Thai statement metadata with full coded titles; name-only by
-default; never inline testlib. Never publish Polygon attachments/materials without
-explicit `--attachments` (even `--all` does not publish them). Function/API,
-interactive and communication graders require private random-key protection
-against direct participant stdin/stdout bypass; keep keys out of public folders.
-Local problemset releases go to `output/pdfs/` and per-problem ZIPs in `output/attachements/`.
-See workspace `docs/ProblemGuidelines.md` for the complete user guidelines.
-
-Local attachment archives: generate `output/attachements/<EnglishName>-Attachments.zip` only
-when contestant files are required and the public folder is nonempty. Standard
-tasks default to no ZIP; other task modes default to enabled. The local
-`attachmentsRequired` boolean overrides selection. Each ZIP has its files at
-the archive root, preserving any public subdirectories. Never create one combined ZIP.
-
-
 Before a source/test push, Polyman automatically regenerates/verifies tests, runs
 configured checker and validator self-tests, validates upload inputs, and compiles
 the exact export. The whole problemset passes before any member uploads. Do not
@@ -115,14 +88,6 @@ Upload verified testcase inputs as manual `.in` files by default. Keep generator
 programs and generation scripts local unless their upload is explicitly requested.
 `--all` excludes generators; `--generators` explicitly opts in. Preserve local
 recipes, testcase indices, groups, points, sample metadata, and dependencies.
-
-Keep logs, JSON command results, diagnostic histories and verification/build
-reports outside release `output/`. Use the problemset's `logs/` directory and
-root `report.md`; reserve `output/pdfs/` and `output/attachements/` for releases.
-
-Name statement PDFs from the complete coded English name in the sixth
-`\begin{problem}` argument. Build only public per-problem attachment ZIPs with
-`polyman problemset attachments zip "<problemset>" --json` (no PDF compilation).
 
 Public communication attachments may use a one-process sample grader that calls
 Alice then Bob, with a single executable invocation from the run script. Do not
@@ -138,14 +103,6 @@ isolation; explain that distinction in the public README.
 - Do not add any `.out` file to public `attachments/`, attachment ZIPs, or explicitly published Polygon attachment materials, including sample answers and uppercase `.OUT` variants. Keep expected answers in private `tests/` or `manual/tests/`. Public `.in` files are allowed. Polyman excludes `.out` files when packaging and exporting attachments.
 - Check public helpers after extracting the ZIP. Test compiler overrides, paths with spaces and failure exit codes; test Linux execution by default. Provide the required Windows/macOS helpers, but run Windows-specific tests only when explicitly requested.
 - Run helpers must inherit standard input from the terminal so users can type their testcase. Never automatically redirect `sample.in` or any other file, and do not select a default input file. Document explicit caller redirection (`sh run.sh < sample.in` or `run.bat < sample.in`) only as an optional user action.
-
-Use `polyman problemset output update [target] --json` to rebuild PDFs, public
-ZIPs and `output/drive-upload/` together; use `polyman problemset drive-upload
-[target] --json` to arrange existing releases only. Targets default to the
-current directory. Problems with ZIPs get a folder named with the complete
-coded English TeX name (spaces retained) containing their PDF and ZIP; other
-PDFs go directly at the Drive root. These commands operate locally. Preserve
-managed receipts and keep diagnostic logs outside output/.
 
 ## Grader runtime failures and target verification
 

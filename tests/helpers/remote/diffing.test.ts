@@ -506,30 +506,6 @@ describe('diffing.ts', () => {
   });
 
   describe('statements', () => {
-    it('compares name-only Thai metadata and previews explicit English removal', async () => {
-      const { sdk } = buildSdk({
-        getStatements: {
-          thai: { name: 'Old title' },
-          english: { name: 'Old English' },
-        },
-      });
-      const { components, warnings } = await diffProblem(
-        sdk,
-        7,
-        dir,
-        asConfig({
-          removeEnglishStatement: true,
-          statements: { thai: { name: 'C0002 - AxB', encoding: 'UTF-8' } },
-        })
-      );
-      expect(statusOf(components, 'statement', 'thai/name')).toBe('changed');
-      expect(components).not.toContainEqual({
-        component: 'statement',
-        name: 'thai',
-        status: 'remote-only',
-      });
-      expect(warnings.join(' ')).toContain('English statement will be removed');
-    });
     it('compares one entry per language and section', async () => {
       const legend = write('statements/english/legend.tex', 'Legend\n');
       const input = write('statements/english/input.tex', 'Input\n');

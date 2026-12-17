@@ -16,7 +16,9 @@ const FAKE_CLI = path.join(__dirname, '..', 'fixtures', 'fake-cli.mjs');
 let dir: string;
 
 beforeEach(() => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-runner-'));
+  dir = fs.realpathSync.native(
+    fs.mkdtempSync(path.join(os.tmpdir(), 'pm-runner-'))
+  );
 });
 
 afterEach(() => {
@@ -100,7 +102,7 @@ describe('NodeCliRunner', () => {
       POLYMAN_AGENT: '1',
       NO_COLOR: '1',
       FORCE_COLOR: '0',
-      cwd: fs.realpathSync(dir),
+      cwd: fs.realpathSync.native(dir),
     });
   });
 

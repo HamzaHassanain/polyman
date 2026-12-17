@@ -61,7 +61,7 @@ it('compiled CLI pulls a group, keeps failed problems intact, and emits one JSON
       getValidatorTests: () => [],
       viewFile: () => '// validator',
       getFiles: () => ({resourceFiles:[],sourceFiles:[],auxFiles:[]}),
-      getStatements: () => ({thai:{name:'Problem'}}),
+      getStatements: () => ({english:{name:'Problem'}}),
       viewGeneralDescription: () => '', viewTags: () => [],
       getScript: () => '',
       getTests: (id,testset) => {

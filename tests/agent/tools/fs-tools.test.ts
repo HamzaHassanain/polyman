@@ -56,7 +56,9 @@ function lines(count: number, prefix = 'line'): string {
 }
 
 beforeEach(() => {
-  root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pm-fs-')));
+  root = fs.realpathSync.native(
+    fs.mkdtempSync(path.join(os.tmpdir(), 'pm-fs-'))
+  );
   sandbox = new FakeSandbox(root);
   ctx = {
     problemDir: root,

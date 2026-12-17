@@ -1,6 +1,12 @@
 import fs from 'fs';
 import path from 'path';
-import { inside, invalid, object, readJson, string } from '../authoring/files';
+import {
+  inside,
+  invalid,
+  object,
+  readJson,
+  string,
+} from '../helpers/safe-files';
 
 /** Discover only explicitly registered collections/problems, never arbitrary trees. */
 function logDirectories(target: string): string[] {
@@ -20,10 +26,7 @@ function logDirectories(target: string): string[] {
       invalid(`Unexpected collection at ${directory}`);
     directories.push(inside(directory, 'logs'));
     if (kind === 'problem') {
-      if (
-        !fs.existsSync(path.join(directory, 'Config.json')) &&
-        !fs.existsSync(path.join(directory, 'Latex.json'))
-      )
+      if (!fs.existsSync(path.join(directory, 'Config.json')))
         invalid(
           `Expected Group.json, Problemset.json or problem config at ${directory}`
         );

@@ -1,4 +1,4 @@
-import { invalid } from '../../authoring/files';
+import { invalid } from '../safe-files';
 
 export function parseBatchSize(value: unknown = 1): number {
   const size =
