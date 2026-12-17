@@ -3968,8 +3968,8 @@ include each solution's total `score` and `maxScore`. Group declarations can set
 `points` and `scoring: "minimum"` or `"all-or-nothing"`. Minimum scales group points
 by its lowest test fraction; all-or-nothing requires every test to earn fraction 1.
 Dependencies must earn full credit before a dependent group scores. Without group
-points, each manual test's `points` is used (default 1). `MA` must earn full credit;
-`OK` may be correct but suboptimal and earn partial points.
+points, each manual test's `points` is used (default 1). `MA` and `OK` must pass
+every test, as on Polygon; only tags such as `WA` tolerate partial scores.
 
 ### Push task modes to Polygon
 
@@ -4066,8 +4066,9 @@ and so on, following Polygon test indices.
 Point scoring, checker percentages, group weights/policies and dependencies are
 uploaded automatically. All-or-nothing group point totals map to native
 `COMPLETE_GROUP` settings with the weight on the last test. Minimum-scored
-local groups also use native `COMPLETE_GROUP`; their original local scoring
-configuration is retained. Source snapshots, managers and models remain private;
+local groups also use native `COMPLETE_GROUP` (all-or-nothing on Polygon, which
+has no minimum policy), so a push warns; their local scoring configuration is
+retained. Source snapshots, managers and models remain private;
 only explicitly selected materials are published.
 
 Comparison uses transformed sources, grader resources, interactor data, task-mode
