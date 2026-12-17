@@ -54,6 +54,7 @@ vi.mock('../src/polygon', () => {
 });
 vi.mock('../src/formatter', () => ({
   fmt: {
+    setSecrets: vi.fn(),
     step: vi.fn(),
     stepComplete: vi.fn(),
     info: vi.fn(),

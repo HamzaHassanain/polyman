@@ -172,7 +172,8 @@ describe('compile-cache.ts', () => {
 
       expect(compile).toHaveBeenCalledTimes(1);
       expect(fs.readFileSync(request().binaryPath, 'utf-8')).toBe(built);
-      expect(fs.statSync(request().binaryPath).mode & 0o111).not.toBe(0);
+      if (process.platform !== 'win32')
+        expect(fs.statSync(request().binaryPath).mode & 0o111).not.toBe(0);
     });
 
     it('probes the compiler version once per process', async () => {

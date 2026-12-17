@@ -1245,6 +1245,7 @@ describe('remote commands with --json', () => {
         exitCode: 0,
         actions: [
           { component: 'package', name: 'full', action: 'build', ok: true },
+          { component: 'package', name: '5', action: 'ready', ok: true },
         ],
       });
     });

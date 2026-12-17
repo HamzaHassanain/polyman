@@ -749,13 +749,16 @@ describe('cli.ts', () => {
         .spyOn(process, 'exit')
         .mockImplementation((() => undefined) as never);
       const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const err = vi.spyOn(console, 'error').mockImplementation(() => {});
       try {
         process.argv = ['node', 'polyman', 'generate', '--all'];
         await import('../src/cli');
         await tick();
         return {
           exitCalls: exitSpy.mock.calls.map(call => call[0]),
-          output: log.mock.calls.map(call => call.map(String).join(' ')),
+          output: [...log.mock.calls, ...err.mock.calls].map(call =>
+            call.map(String).join(' ')
+          ),
         };
       } finally {
         exitSpy.mockRestore();

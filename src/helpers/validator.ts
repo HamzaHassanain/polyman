@@ -492,7 +492,13 @@ async function makeValidatorTests(testsFilePath: string) {
       'validator_tests',
       `test${index + 1}.txt`
     );
-    fs.writeFileSync(testFilePath, test.input);
+    // Generated tests have CRLF on Windows, and testlib's strict EOLN wants that.
+    fs.writeFileSync(
+      testFilePath,
+      process.platform === 'win32'
+        ? test.input.replace(/\r?\n/g, '\r\n')
+        : test.input
+    );
   }
 }
 

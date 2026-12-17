@@ -101,7 +101,7 @@ let tmp: string;
 let problem: string;
 
 beforeEach(() => {
-  tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'w0b-')));
+  tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'w0b-')));
   problem = path.join(tmp, 'pairs-sum');
   fs.mkdirSync(problem);
   fs.writeFileSync(path.join(problem, 'Config.json'), '{"name":"pairs-sum"}');

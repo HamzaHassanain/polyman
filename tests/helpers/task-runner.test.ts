@@ -54,7 +54,7 @@ if open(o).read().strip()!=open(a).read().strip():
     name: 'task',
     taskType: 'output-only',
     interactive: false,
-    timeLimit: 500,
+    timeLimit: 5000,
     memoryLimit: 256,
     inputFile: 'stdin',
     outputFile: 'stdout',

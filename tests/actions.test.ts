@@ -2098,7 +2098,9 @@ describe('actions.ts', () => {
         id: 2,
         state: 'FAILED',
       } as any);
-      await actions.remotePackageProblemAction('./p', 'full');
+      await expect(
+        actions.remotePackageProblemAction('./p', 'full')
+      ).rejects.toThrow('Package build failed');
       expect(formatter.fmt.errorBox).toHaveBeenCalled();
     });
 

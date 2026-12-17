@@ -7,7 +7,7 @@
  *   - Callback-style completion (`onSuccess` / `onError` / `onTimeout` / `onMemoryExceeded`).
  */
 
-import { spawn } from 'child_process';
+import { spawnSync } from 'child_process';
 import os from 'os';
 import execa from 'execa';
 import { fmt } from './formatter';
@@ -565,7 +565,7 @@ export class CommandExecutor {
   private killProcessTree(pid: number) {
     try {
       if (process.platform === 'win32') {
-        spawn('taskkill', ['/pid', pid.toString(), '/T', '/F'], {
+        spawnSync('taskkill', ['/pid', pid.toString(), '/T', '/F'], {
           shell: true,
           stdio: 'ignore',
         });

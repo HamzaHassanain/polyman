@@ -3,6 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { executor } from '../../src/executor';
+import { quoteShellArgument as q } from '../../src/helpers/shell';
 import {
   runValidatorTests,
   validateSingleTest,
@@ -79,8 +80,8 @@ describe('validator testset and group arguments', () => {
     expect(
       vi.mocked(executor)['executeWithRedirect'].mock.calls.map(call => call[0])
     ).toEqual([
-      "'./validator' '--testset' 'tests' '--group' '1'",
-      "'./validator' '--testset' 'tests' '--group' '2'",
+      `'./validator' ${q('--testset')} ${q('tests')} ${q('--group')} ${q('1')}`,
+      `'./validator' ${q('--testset')} ${q('tests')} ${q('--group')} ${q('2')}`,
     ]);
   });
 
@@ -105,7 +106,7 @@ describe('validator testset and group arguments', () => {
       testsFilePath: 'cases.json',
     });
     expect(vi.mocked(executor)['executeWithRedirect'].mock.calls[0][0]).toBe(
-      "'./validator' '--testset' 'test set' '--group' 'small OI'"
+      `'./validator' ${q('--testset')} ${q('test set')} ${q('--group')} ${q('small OI')}`
     );
   });
 
@@ -125,7 +126,7 @@ describe('validator testset and group arguments', () => {
           'small OI'
         );
       expect(vi.mocked(executor)['executeWithRedirect'].mock.calls[0][0]).toBe(
-        "'./validator' '--testset' 'tests' '--group' 'small OI'"
+        `'./validator' ${q('--testset')} ${q('tests')} ${q('--group')} ${q('small OI')}`
       );
     }
   );
