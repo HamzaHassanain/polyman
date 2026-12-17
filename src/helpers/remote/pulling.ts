@@ -19,6 +19,7 @@ import type {
 } from '../../types';
 import { fmt } from '../../formatter';
 import { normalizeLineEndingsFromRemoteToSystem } from './utils';
+import { testTextFromRemote } from './test-text';
 import { CPP_EXTENSIONS } from '../utils';
 import { renamePublicClass } from '../java-class';
 import { UNPRINTABLE, printable } from '../printable';
@@ -226,15 +227,9 @@ export async function downloadChecker(
         // Normalize line endings in test inputs
         const normalizedTests = checkerTests.map(test => ({
           ...test,
-          input: test.input
-            ? normalizeLineEndingsFromRemoteToSystem(test.input)
-            : test.input,
-          output: test.output
-            ? normalizeLineEndingsFromRemoteToSystem(test.output)
-            : test.output,
-          answer: test.answer
-            ? normalizeLineEndingsFromRemoteToSystem(test.answer)
-            : test.answer,
+          input: test.input ? testTextFromRemote(test.input) : test.input,
+          output: test.output ? testTextFromRemote(test.output) : test.output,
+          answer: test.answer ? testTextFromRemote(test.answer) : test.answer,
         }));
         const testsPath = path.join(
           problemDir,
@@ -344,9 +339,7 @@ export async function downloadValidator(
       // Normalize line endings in test inputs
       const normalizedTests = validatorTests.map(test => ({
         ...test,
-        input: test.input
-          ? normalizeLineEndingsFromRemoteToSystem(test.input)
-          : test.input,
+        input: test.input ? testTextFromRemote(test.input) : test.input,
       }));
       const testsPath = path.join(
         problemDir,
@@ -671,7 +664,16 @@ export async function downloadStatements(
         count++;
       }
 
-      statementsConfig[lang] = langConfig as unknown as StatementConfig;
+      statementsConfig[lang] = {
+        ...(langConfig as unknown as StatementConfig),
+        ...(statement.showInReview !== undefined && {
+          showInReview: statement.showInReview,
+        }),
+        ...(statement.showCautionsAndGrammaticalFixes !== undefined && {
+          showCautionsAndGrammaticalFixes:
+            statement.showCautionsAndGrammaticalFixes,
+        }),
+      };
     }
   } catch (error) {
     fmt.warning('  ⚠️  Could not fetch statements');
@@ -766,7 +768,11 @@ export async function downloadTestsetAndBuildGenerationScripts(
   let manualCount = 0;
 
   for (const test of tests) {
-    if (test.manual && test.input) {
+    const exactInput =
+      test.inputBase64 !== undefined
+        ? Buffer.from(test.inputBase64, 'base64').toString('utf8')
+        : test.input;
+    if (test.manual && exactInput) {
       if (!Number.isInteger(test.index) || test.index < 0) {
         throw new Error(
           `Refusing unsafe test index from Polygon: ${printable(JSON.stringify(test.index))}`
@@ -779,7 +785,7 @@ export async function downloadTestsetAndBuildGenerationScripts(
       const padded = String(test.index).padStart(2, '0');
       const inFilename = `m-${padded}.in`;
       const inPath = path.join(manualTestsDir, inFilename);
-      fs.writeFileSync(inPath, test.input.replace(/\r\n/g, '\n'), 'utf-8');
+      fs.writeFileSync(inPath, exactInput.replace(/\r\n/g, '\n'), 'utf-8');
       manualCount++;
 
       const entry: LocalManualTest = {
@@ -789,6 +795,18 @@ export async function downloadTestsetAndBuildGenerationScripts(
       if (test.group) entry.group = test.group;
       if (test.points !== undefined) entry.points = test.points;
       if (test.useInStatements) entry.useInStatements = true;
+      if (test.inputForStatement)
+        entry.inputForStatements = test.inputForStatement.replace(
+          /\r\n/g,
+          '\n'
+        );
+      if (test.outputForStatement)
+        entry.outputForStatements = test.outputForStatement.replace(
+          /\r\n/g,
+          '\n'
+        );
+      if (test.interactionLogForStatement)
+        entry.interactionLogForStatements = test.interactionLogForStatement;
       manualTests.push(entry);
     }
   }

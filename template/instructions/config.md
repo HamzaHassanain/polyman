@@ -12,7 +12,7 @@ The single source of truth for the whole problem. Every other file is referenced
   "description": "Short description.",
   "tags": ["implementation", "math"],
 
-  "timeLimit": 1000,                     // ms, applied to every solution (scaled per language locally by timeLimitMultipliers)
+  "timeLimit": 1000,                     // ms, a multiple of 50 (Polygon rejects others), applied to every solution (scaled per language locally by timeLimitMultipliers)
   "timeLimitMultipliers": { "java": 2 }, // optional; local-only scaling of timeLimit per language (cpp/java/python), Polygon keeps timeLimit
   "memoryLimit": 256,                    // MB
   "inputFile": "stdin",                  // keep "stdin" unless asked
@@ -103,3 +103,35 @@ Usually one named `"tests"`. Each entry:
 ## After any `Config.json` change
 
 Run `polyman verify`. A failed `verify` blocks everything.
+
+### Local task modes
+
+`taskType` can be `standard`, `function`, `interactive`, `communication`, or
+`output-only`. `grader.sources` links additional C++ translation units;
+`grader.includeDirectories` exposes headers. `interactor` is a named source
+program compiled and run separately. `communication.phases` selects sequential
+fresh processes by literal argument vectors. In output-only mode, solution
+`source` is an answer directory or a ZIP, matching each manual input basename
+with `.out`. `checker.needsAnswer=false` is for self-contained checkers only.
+Groups can declare local `points` and `scoring` (`minimum`/`all-or-nothing`).
+These extensions are for local judging and currently cannot be pushed to Polygon.
+
+`skipDuplicatedTestsValidation` defaults to false. Set it to true only when repeated
+inputs are intentional (for example, more required trials than distinct values in
+a tiny subtask). Polyman maps it to Polygon's problem setting before uploading tests.
+Optional Polygon-only fields, sent only when set (an explicit `false` is sent):
+top-level `wellFormed` and `useInteractionLogInExampleTests`, per statement
+language `showInReview` and `showCautionsAndGrammaticalFixes`, and per manual test
+`interactionLogForStatements` (interaction log text for the statement),
+`inputForStatements` and `outputForStatements` (example text for the statement;
+optional `\multitest` first line and `\testcase` lines, same number of cases on
+both sides, checked by `verify` and `push` before upload).
+Accidental duplicates must be fixed. Real source/test pushes run local verification
+and configured checker/validator self-tests automatically before remote writes;
+exact-empty checker cases remain local with an explicit upload warning.
+
+
+Keep generator definitions and scripts in the local configuration for reproducible
+generation. Polygon uploads manual inputs by default; Polyman materializes the
+verified cases without rewriting this local recipe. `--all` excludes generators.
+Pass `--generators` only when generator/script upload was explicitly requested.

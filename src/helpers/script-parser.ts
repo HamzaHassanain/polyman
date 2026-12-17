@@ -53,8 +53,6 @@ import fs from 'fs';
 import path from 'path';
 import { insideProblem } from './utils';
 
-const COMMENT_RE = /<#--([\s\S]*?)-->/g;
-
 /**
  * Maximum number of `<#list>` iterations a script may expand to, summed over
  * all lists (nested lists multiply). Guards against `1..1000000000` exhausting
@@ -103,9 +101,11 @@ export function readScriptText(
  * Locally a script line starts with `Config.json.generators[].name`, which is
  * free-form (`gen-random`). Polygon resolves the same token against the
  * uploaded source file name without its extension (`gen` for `gen.cpp`), so a
- * script pushed verbatim breaks whenever the two differ. Comments, FreeMarker
- * directives, arguments and targets are preserved byte-for-byte; only the
- * leading generator token of each command line is swapped.
+ * script pushed verbatim breaks whenever the two differ. FreeMarker comments
+ * (including local @group annotations) are removed: their
+ * presence alone enables Polygon FreeMarker mode, which rejects numbered test
+ * targets. Group metadata is uploaded separately. Directives, arguments and
+ * targets are preserved; the leading generator token is swapped.
  *
  * @param script - raw local script text
  * @param generators - configured generators used to map name -> source
@@ -126,13 +126,11 @@ export function toPolygonScript(
     remoteNames.set(g.name, path.basename(g.source).replace(/\.[^.]+$/, ''));
   }
 
-  return script
+  return withoutPolygonComments(script)
     .split(/(\r?\n)/)
     .map(piece => {
       if (piece === '\n' || piece === '\r\n') return piece;
-      // Blank out comments in place so token offsets still map onto `piece`.
-      const masked = piece.replace(COMMENT_RE, m => ' '.repeat(m.length));
-      const match = /^\s*(\S+)/.exec(masked);
+      const match = /^\s*(\S+)/.exec(piece);
       if (!match) return piece;
       const token = match[1];
       const remote = remoteNames.get(token);
@@ -339,6 +337,27 @@ function readUntilClose(
     }
   }
   return null;
+}
+
+/** Drop real comments while preserving strings in FreeMarker tags/expressions. */
+function withoutPolygonComments(script: string): string {
+  const tokens = new RegExp(FM_TOKEN_RE.source, 'g');
+  let output = '';
+  let kept = 0;
+  let token: RegExpExecArray | null;
+  while ((token = tokens.exec(script)) !== null) {
+    if (token[1] !== undefined) {
+      output += script.slice(kept, token.index);
+      kept = tokens.lastIndex;
+    } else if (token[4] !== undefined || token[5] !== undefined) {
+      const closer = token[5] !== undefined ? '}' : '>';
+      const tag = readUntilClose(script, tokens.lastIndex, closer);
+      if (tag === null) break;
+      output += script.slice(kept, tokens.lastIndex) + tag.inside + closer;
+      kept = tokens.lastIndex = tag.close + 1;
+    }
+  }
+  return output + script.slice(kept);
 }
 
 /**
@@ -1005,14 +1024,17 @@ export function validateGeneratorReferences(
 /**
  * Validates that every {@link LocalManualTest.input} file exists on disk.
  */
-export function validateManualTests(manuals: LocalManualTest[]): void {
+export function validateManualTests(
+  manuals: LocalManualTest[],
+  baseDir = process.cwd()
+): void {
   for (const m of manuals) {
-    const inputPath = path.resolve(process.cwd(), m.input);
+    const inputPath = path.resolve(baseDir, m.input);
     if (!fs.existsSync(inputPath)) {
       throw new Error(`Manual test input not found: ${m.input}`);
     }
     if (m.output) {
-      const outputPath = path.resolve(process.cwd(), m.output);
+      const outputPath = path.resolve(baseDir, m.output);
       if (!fs.existsSync(outputPath)) {
         throw new Error(`Manual test output not found: ${m.output}`);
       }

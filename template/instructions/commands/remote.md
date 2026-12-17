@@ -2,7 +2,7 @@
 
 All Polygon-side operations. Authentication is via API key + secret stored once with `register`. The remote talks to the Polygon HTTPS API.
 
-Subcommands: `register`, `list`, `pull`, `push`, `view`, `commit`, `package`.
+Subcommands: `register`, `list`, `pull`, `push`, `view`, `commit`, `package`, and the smaller `stress`, `invocations`, `issues`, `note`, `accesses`, `render` (see the end of this file).
 
 ## In `polyman chat`
 
@@ -105,6 +105,7 @@ Flags mirror `pull`:
 | `-t` | `--tests` | Manual tests + the script verbatim. |
 | `-m` | `--metadata` | Description + tags. |
 | `-i` | `--info` | Time/memory limits, input/output file, interactive flag. |
+|  | `--prune` | With `-s`: delete remote solutions that `Config.json` no longer lists. Destructive; skipped if any solution failed to upload. Only solutions are pruned. |
 
 After every push, run `polyman remote commit . "msg"` — without it, Polygon doesn't make a new revision and packages built later won't include the change.
 
@@ -139,6 +140,8 @@ polyman remote commit 123456 "Added stress tests for graph cases"
 
 Idempotent if there are no changes since the last commit.
 
+`--cautions` first prints Polygon's cautions for the working copy. It is advisory and never blocks the commit.
+
 **What NOT to do:**
 - Don't commit before pushing — there's nothing to commit.
 - Don't write tag-style or 1-word messages ("update", "fix"). Polygon revisions are version-controlled; future-you will thank present-you for prose.
@@ -167,3 +170,28 @@ The command does not download the package — polyman only triggers the build an
 **What NOT to do:**
 - Don't run `package … full` casually — it's expensive on Polygon's side and slows you down for 5-30 minutes.
 - Don't run before `polyman remote commit` — you'll package a stale revision.
+
+---
+
+## Stress, invocations, issues, note, accesses, render
+
+All take `<target>` (a Polygon ID or a problem directory) and `--json`. Run only the one you need.
+
+| Command | Does | Writes? |
+| --- | --- | --- |
+| `remote stress <t> list` | Stresses and their latest runs. | no |
+| `remote stress <t> save --pattern "gen [1..9]" --solutions wa.cpp [--index N] [--total-time ms]` | Create or update a stress. | yes |
+| `remote stress <t> run [--indices 1,3] [--wait]` | Start runs (all if no `--indices`). | yes |
+| `remote stress <t> cancel [--indices …]` / `delete --index N` / `add-test --index N --testset tests` | Cancel, delete, or turn a countertest into a test. | yes |
+| `remote invocations <t> [id] [--package id]` | List invocations, or summarise one. | no |
+| `remote issues <t> list` / `show <id>` | Read issues. | no |
+| `remote issues <t> add --type BUG --content "…"` / `update <id> --comment "…" [--status CLOSED]` | Create or change an issue; sends emails. | yes |
+| `remote note <t> [--set "text" \| --clear]` | Problem note, up to 50 characters. | with flags |
+| `remote accesses <t>` | Direct access entries. | no |
+| `remote render <t>` | Render statements; exit 1 if an HTML or PDF render fails. | no |
+
+Rules:
+- A stress run is a **countertest** only when the output says `COUNTERTEST FOUND`. "Nothing found" does not prove the solutions correct.
+- Stresses are on the working copy; `remote commit` publishes them. Issues and the note take effect at once.
+- Never repeat a write after a failure. Run `list` first: stress and issue writes are not retried automatically and a repeat can duplicate.
+- A PIN rejection stops the command (exit 3). Polyman cannot send a PIN; do not retry.

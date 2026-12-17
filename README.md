@@ -221,7 +221,11 @@ Full chapter: [GUIDE.md - Chat (AI agent)](GUIDE.md#chat-ai-agent), with the key
 | `polyman remote push <dir> --dry-run`    | Same, but upload nothing |
 | `polyman remote diff <dir>`              | Show what a push would change |
 | `polyman remote view <id>`               | Show problem details |
-| `polyman remote commit <id> "msg"`       | Commit changes       |
+| `polyman remote commit <id> "msg"`       | Commit changes (`--cautions` prints Polygon's warnings first) |
+| `polyman remote stress <id> <op>`        | List, save, run, cancel stresses; add a countertest |
+| `polyman remote invocations <id> [n]`    | List invocations or summarise one |
+| `polyman remote issues <id> <op>`        | List, show, add, update issues |
+| `polyman remote note <id>` / `accesses <id>` / `access <id> <login> <type>` / `render <id>` | Problem note, access list, set one user's access, render statements |
 | `polyman remote package <id> <type>`     | Build package        |
 
 `<id>` is a Polygon problem ID or a problem directory whose `Config.json` has `problemId`, so `polyman remote commit . "msg"` works inside a pulled problem.
@@ -254,6 +258,27 @@ polyman completion fish > ~/.config/fish/completions/polyman.fish
 The scripts are built from the CLI's own command list, so they stay current after an upgrade: re-run the line above (or reopen the shell, for `eval`). Installing the package does not change your shell setup.
 
 ### Scripting and AI agents
+
+`polyman remote push . --all --yes` also exports C++ function graders, interactive
+managers, two-phase communication tasks and output-only answer directories/ZIPs.
+Use `--dry-run` first. Public attachments and output-only inputs stay local by default.
+Publishing them as Polygon materials requires explicit `--attachments`. Codeforces's ZIP-only submission setting is configured on the
+contest problem. See [task-mode export](GUIDE.md#push-task-modes-to-polygon).
+
+The same push command accepts a problemset folder containing `Problemset.json`.
+It pushes the listed problems in order, continues after individual failures and
+reports the whole batch. Saved child problem IDs are reused when you retry.
+Use `--dry-run --json` to review the set in one machine-readable report.
+Commit every registered member with the same message:
+
+```bash
+polyman remote commit ./my-problemset "Finalize problems"
+```
+
+A `Problemset.json` path works too. Every member needs `problemId` in its
+`Config.json`. Commits run in manifest order, continue after individual failures,
+and support `--json` for one aggregate report.
+
 
 `run` and `verify` accept `--json`: stdout then carries exactly one JSON document and all human-readable output moves to stderr, so `polyman verify --json > verify.json` is safe to parse. The exit code is unchanged. `remote push` accepts `--yes` and `--name <slug>` so a new problem can be created without a terminal; without a TTY the command fails fast instead of waiting on a prompt. `remote diff --json` lists one entry per component with a `same`/`changed`/`local-only`/`remote-only` status and a `changes` count, and `remote push --dry-run` answers the same question inside the push command without creating or uploading anything. See [GUIDE.md](GUIDE.md#full-verification) for the report shape.
 
@@ -437,3 +462,24 @@ MIT License. See [LICENSE](LICENCE) for details.
 - **testlib** by Mike Mirzayanov - Validators, generators, and checkers
 - **Codeforces** - Platform and community
 - **Contributors** - All who have helped improve Polyman
+
+Polygon testcase uploads are manual by default: generators run locally, and the
+verified inputs are exported as `.in` files with their existing indices, groups,
+and scores. `polyman remote push <dir> --all` keeps generator programs/scripts
+local; add `--generators` only when their upload was explicitly requested. Local
+configuration and generation recipes are preserved. A read-only preview needs
+already-generated inputs, while a real source/test push generates and verifies
+them automatically before uploading.
+
+
+Public archives exclude `.out` answer files, including sample answers and
+uppercase `.OUT` variants. Keep those in private test directories. Opted-in
+Polygon attachments support `.bat` helpers alongside `.sh`; publication still
+requires `--attachments`.
+
+Push and commit now print tagged progress; JSON mode sends progress to stderr.
+Push caches successful component fingerprints under `.polyman/cache/push.json`
+without skipping local verification. Failed test replacement/scoring is retried
+as a unit. Use `polyman remote push . --all --yes --force` to bypass reuse,
+especially after uncommitted browser edits that leave Polygon's revision and
+modified flag unchanged. Attachment/generator publication remains explicit.

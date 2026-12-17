@@ -13,9 +13,7 @@
     "outputFile",
     "interactive",
     "statements",
-    "solutions",
-    "checker",
-    "validator"
+    "solutions"
   ],
   "properties": {
     "$schema": {
@@ -51,9 +49,18 @@
       "additionalProperties": false,
       "minProperties": 1,
       "properties": {
-        "cpp": { "type": "number", "exclusiveMinimum": 0 },
-        "java": { "type": "number", "exclusiveMinimum": 0 },
-        "python": { "type": "number", "exclusiveMinimum": 0 }
+        "cpp": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "java": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "python": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
       },
       "description": "Local-only scaling of timeLimit per solution language: a factor of 2 for \"java\" runs Java solutions with 2 * timeLimit. Omitted languages keep a factor of 1. Polygon does not scale limits, so the pushed timeLimit stays as declared here."
     },
@@ -95,7 +102,10 @@
         },
         "flags": {
           "type": "array",
-          "items": { "type": "string", "pattern": "\\S" },
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          },
           "description": "Extra flags for every C++ compile, one flag per item, added after -O2 -std=<standard> (and -DONLINE_JUDGE for solutions). A -std= flag replaces cppStandard and an -O flag replaces -O2."
         }
       },
@@ -103,7 +113,9 @@
     },
     "tags": {
       "type": "array",
-      "items": { "type": "string" },
+      "items": {
+        "type": "string"
+      },
       "description": "Polygon tags, e.g. \"implementation\", \"math\"."
     },
     "description": {
@@ -117,31 +129,106 @@
     "statements": {
       "type": "object",
       "description": "One entry per statement language, keyed by Polygon language name (\"english\", \"russian\", ...).",
-      "additionalProperties": { "$ref": "#/definitions/StatementConfig" }
+      "additionalProperties": {
+        "$ref": "#/definitions/StatementConfig"
+      }
     },
     "solutions": {
       "type": "array",
       "minItems": 1,
-      "items": { "$ref": "#/definitions/LocalSolution" },
+      "items": {
+        "$ref": "#/definitions/LocalSolution"
+      },
       "description": "All solutions. Exactly one must carry tag \"MA\"."
     },
     "generators": {
       "type": "array",
-      "items": { "$ref": "#/definitions/LocalGenerator" },
+      "items": {
+        "$ref": "#/definitions/LocalGenerator"
+      },
       "description": "testlib generators referenced by name from generator scripts."
     },
-    "checker": { "$ref": "#/definitions/LocalChecker" },
-    "validator": { "$ref": "#/definitions/LocalValidator" },
+    "checker": {
+      "$ref": "#/definitions/LocalChecker"
+    },
+    "validator": {
+      "$ref": "#/definitions/LocalValidator"
+    },
     "testsets": {
       "type": "array",
-      "items": { "$ref": "#/definitions/LocalTestset" },
+      "items": {
+        "$ref": "#/definitions/LocalTestset"
+      },
       "description": "Testsets. Usually a single one named \"tests\"."
+    },
+    "taskType": {
+      "$ref": "#/definitions/TaskType"
+    },
+    "grader": {
+      "$ref": "#/definitions/LocalGrader"
+    },
+    "interactor": {
+      "$ref": "#/definitions/LocalGenerator"
+    },
+    "communication": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "phases"
+      ],
+      "properties": {
+        "phases": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "args"
+            ],
+            "properties": {
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "attachmentsRequired": {
+      "type": "boolean",
+      "description": "Create a local per-problem attachment ZIP when public files exist. Defaults to true for nonstandard task modes and false for standard tasks; never publishes to Polygon."
+    },
+    "skipDuplicatedTestsValidation": {
+      "type": "boolean",
+      "description": "Permit duplicate test inputs on Polygon. Omit or set false to detect duplicates before upload; use true only for intentional repetitions."
+    },
+    "wellFormed": {
+      "type": "boolean",
+      "description": "Polygon problem flag `wellFormed`, sent on push when set."
+    },
+    "useInteractionLogInExampleTests": {
+      "type": "boolean",
+      "description": "Polygon flag: use the interaction log in example tests. Only sent (and pulled) when `interactive` is true."
     }
   },
   "definitions": {
     "SolutionTag": {
       "type": "string",
-      "enum": ["MA", "OK", "RJ", "TL", "TO", "WA", "PE", "ML", "RE"],
+      "enum": [
+        "MA",
+        "OK",
+        "RJ",
+        "TL",
+        "TO",
+        "WA",
+        "PE",
+        "ML",
+        "RE"
+      ],
       "description": "Expected verdict. MA = main correct (exactly one), OK = correct, WA = wrong answer, TL = time limit, TO = TLE-or-OK, ML = memory limit, RE = runtime error, PE = presentation error, RJ = rejected for any reason."
     },
     "CppSourceType": {
@@ -185,16 +272,27 @@
     },
     "PointsPolicy": {
       "type": "string",
-      "enum": ["COMPLETE_GROUP", "EACH_TEST"]
+      "enum": [
+        "COMPLETE_GROUP",
+        "EACH_TEST"
+      ]
     },
     "FeedbackPolicy": {
       "type": "string",
-      "enum": ["NONE", "POINTS", "ICPC", "COMPLETE"]
+      "enum": [
+        "NONE",
+        "POINTS",
+        "ICPC",
+        "COMPLETE"
+      ]
     },
     "StatementConfig": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["encoding", "name"],
+      "required": [
+        "encoding",
+        "name"
+      ],
       "properties": {
         "encoding": {
           "type": "string",
@@ -231,13 +329,25 @@
         "tutorial": {
           "type": "string",
           "description": "Path to the LaTeX tutorial fragment."
+        },
+        "showInReview": {
+          "type": "boolean",
+          "description": "Polygon statement flag `showInReview`, sent on push when set."
+        },
+        "showCautionsAndGrammaticalFixes": {
+          "type": "boolean",
+          "description": "Polygon statement flag `showCautionsAndGrammaticalFixes`, sent on push when set."
         }
       }
     },
     "LocalSolution": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "source", "tag"],
+      "required": [
+        "name",
+        "source",
+        "tag"
+      ],
       "properties": {
         "name": {
           "type": "string",
@@ -245,16 +355,23 @@
         },
         "source": {
           "type": "string",
-          "description": "Path to the solution source file."
+          "description": "Source file; for output-only tasks, a directory of <input-basename>.out answer files."
         },
-        "tag": { "$ref": "#/definitions/SolutionTag" },
-        "sourceType": { "$ref": "#/definitions/SolutionSourceType" }
+        "tag": {
+          "$ref": "#/definitions/SolutionTag"
+        },
+        "sourceType": {
+          "$ref": "#/definitions/SolutionSourceType"
+        }
       }
     },
     "LocalGenerator": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "source"],
+      "required": [
+        "name",
+        "source"
+      ],
       "properties": {
         "name": {
           "type": "string",
@@ -264,13 +381,18 @@
           "type": "string",
           "description": "Path to the generator C++ source (must use testlib.h)."
         },
-        "sourceType": { "$ref": "#/definitions/CppSourceType" }
+        "sourceType": {
+          "$ref": "#/definitions/CppSourceType"
+        }
       }
     },
     "LocalChecker": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "source"],
+      "required": [
+        "name",
+        "source"
+      ],
       "properties": {
         "name": {
           "type": "string",
@@ -288,13 +410,22 @@
           "type": "string",
           "description": "Path to the checker self-test JSON (ignored for standard checkers)."
         },
-        "sourceType": { "$ref": "#/definitions/CppSourceType" }
+        "sourceType": {
+          "$ref": "#/definitions/CppSourceType"
+        },
+        "needsAnswer": {
+          "type": "boolean",
+          "description": "Default true. Set false only for a self-contained checker that does not read the jury answer."
+        }
       }
     },
     "LocalValidator": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "source"],
+      "required": [
+        "name",
+        "source"
+      ],
       "properties": {
         "name": {
           "type": "string",
@@ -304,7 +435,9 @@
           "type": "string",
           "description": "Path to the validator C++ source (must use testlib.h)."
         },
-        "sourceType": { "$ref": "#/definitions/CppSourceType" },
+        "sourceType": {
+          "$ref": "#/definitions/CppSourceType"
+        },
         "testsFilePath": {
           "type": "string",
           "description": "Path to the validator self-test JSON."
@@ -329,7 +462,10 @@
     "LocalManualTest": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["input", "index"],
+      "required": [
+        "input",
+        "index"
+      ],
       "properties": {
         "input": {
           "type": "string",
@@ -356,40 +492,76 @@
         "useInStatements": {
           "type": "boolean",
           "description": "Whether the test is shown as a sample in the statement."
+        },
+        "interactionLogForStatements": {
+          "type": "string",
+          "description": "Interaction log text shown in the statement for this test (interactive problems)."
+        },
+        "inputForStatements": {
+          "type": "string",
+          "description": "Example input shown in the statement. Optional \\multitest/\\testcase markup: the first line is exactly \\multitest and each test case starts with a line that is exactly \\testcase."
+        },
+        "outputForStatements": {
+          "type": "string",
+          "description": "Example output shown in the statement; same markup rules as inputForStatements, with the same number of test cases."
         }
       }
     },
     "LocalTestGroup": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name"],
+      "required": [
+        "name"
+      ],
       "properties": {
         "name": {
           "type": "string",
           "description": "Group name referenced by manual tests and `<#-- @group name -->` script headers."
         },
-        "pointsPolicy": { "$ref": "#/definitions/PointsPolicy" },
-        "feedbackPolicy": { "$ref": "#/definitions/FeedbackPolicy" },
+        "pointsPolicy": {
+          "$ref": "#/definitions/PointsPolicy"
+        },
+        "feedbackPolicy": {
+          "$ref": "#/definitions/FeedbackPolicy"
+        },
         "dependencies": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "description": "Names of groups that must pass before this one is judged."
+        },
+        "points": {
+          "type": "number",
+          "minimum": 0
+        },
+        "scoring": {
+          "enum": [
+            "minimum",
+            "all-or-nothing"
+          ]
         }
       }
     },
     "LocalTestset": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name"],
+      "required": [
+        "name"
+      ],
       "properties": {
         "name": {
           "type": "string",
           "description": "Testset name, usually \"tests\". Tests are written to ./testsets/<name>/."
         },
-        "generatorScript": { "$ref": "#/definitions/GeneratorScript" },
+        "generatorScript": {
+          "$ref": "#/definitions/GeneratorScript"
+        },
         "manualTests": {
           "type": "array",
-          "items": { "$ref": "#/definitions/LocalManualTest" }
+          "items": {
+            "$ref": "#/definitions/LocalManualTest"
+          }
         },
         "groupsEnabled": {
           "type": "boolean",
@@ -401,9 +573,98 @@
         },
         "groups": {
           "type": "array",
-          "items": { "$ref": "#/definitions/LocalTestGroup" }
+          "items": {
+            "$ref": "#/definitions/LocalTestGroup"
+          }
+        }
+      }
+    },
+    "TaskType": {
+      "enum": [
+        "standard",
+        "function",
+        "interactive",
+        "communication",
+        "output-only"
+      ]
+    },
+    "LocalGrader": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sources"
+      ],
+      "properties": {
+        "sources": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "includeDirectories": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       }
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "not": {
+          "required": [
+            "interactor"
+          ]
+        }
+      },
+      "then": {
+        "required": [
+          "checker"
+        ]
+      }
+    },
+    {
+      "if": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "taskType"
+              ],
+              "properties": {
+                "taskType": {
+                  "enum": [
+                    "function",
+                    "interactive",
+                    "communication",
+                    "output-only"
+                  ]
+                }
+              }
+            },
+            {
+              "required": [
+                "interactive"
+              ],
+              "properties": {
+                "interactive": {
+                  "const": true
+                }
+              }
+            }
+          ]
+        }
+      },
+      "then": {
+        "required": [
+          "validator"
+        ]
+      }
+    }
+  ]
 }

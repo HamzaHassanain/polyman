@@ -1061,6 +1061,33 @@ describe('toPolygonScript', () => {
     { name: 'edge', source: './generators/edge.cpp' },
   ];
 
+  it('strips FreeMarker comments so explicit C0002 indices stay plain script', () => {
+    expect(
+      parser.toPolygonScript(
+        '<#-- @group 1 -->\nedge 1 camp-2026 > 5\n<#-- @group 2 -->\nedge 2 camp-2026 > 6',
+        generators
+      )
+    ).toBe('\nedge 1 camp-2026 > 5\n\nedge 2 camp-2026 > 6');
+  });
+
+  it('removes entire multiline comments without splitting commands', () => {
+    const source = 'gen-random 1 <#-- a\nb --> > 1\ngen-random 2 > 2';
+    expect(parser.toPolygonScript(source, generators)).toBe(
+      'gen 1  > 1\ngen 2 > 2'
+    );
+  });
+
+  it('preserves comment markers in FreeMarker strings and drops real comments in tags', () => {
+    const source =
+      '<#list ["<#--", "-->", "<#-- @group g -->"] <#-- real --> as s>\ngen-random "x${s}y" > $\n</#list>';
+    const exported = parser.toPolygonScript(source, generators);
+    expect(exported).toContain('["<#--", "-->", "<#-- @group g -->"]');
+    expect(exported).not.toContain('real');
+    expect(parser.parseGeneratorScript(exported).map(t => t.args)).toEqual(
+      parser.parseGeneratorScript(source).map(t => t.args)
+    );
+  });
+
   it('rewrites the leading generator token to the source basename', () => {
     expect(parser.toPolygonScript('gen-random 10 > $', generators)).toBe(
       'gen 10 > $'
@@ -1071,30 +1098,19 @@ describe('toPolygonScript', () => {
     expect(parser.toPolygonScript('edge 1 > 5', generators)).toBe('edge 1 > 5');
   });
 
-  it('preserves comments, directives, blank lines and line endings', () => {
+  it('preserves directives, blank lines and line endings after stripping comments', () => {
     const script =
-      '<#-- gen-random is used below -->\r\n' +
-      '\r\n' +
-      '<#-- @group main -->\r\n' +
-      '  gen-random 10 > $\r\n' +
-      '<#list 1..3 as i>\r\n' +
-      'gen-random ${i} > $\r\n' +
-      '</#list>\r\n';
+      '<#-- heading\nsecond line -->\r\n<#-- @group main -->\r\n' +
+      '  gen-random 10 > $\r\n<#list 1..3 as i>\r\ngen-random ${i} > $\r\n</#list>\r\n';
     expect(parser.toPolygonScript(script, generators)).toBe(
-      '<#-- gen-random is used below -->\r\n' +
-        '\r\n' +
-        '<#-- @group main -->\r\n' +
-        '  gen 10 > $\r\n' +
-        '<#list 1..3 as i>\r\n' +
-        'gen ${i} > $\r\n' +
-        '</#list>\r\n'
+      '\r\n\r\n  gen 10 > $\r\n<#list 1..3 as i>\r\ngen ${i} > $\r\n</#list>\r\n'
     );
   });
 
-  it('does not rewrite tokens inside a leading inline comment', () => {
+  it('rewrites the generator following a removed inline comment', () => {
     expect(
       parser.toPolygonScript('<#-- gen-random --> gen-random 1 > $', generators)
-    ).toBe('<#-- gen-random --> gen 1 > $');
+    ).toBe(' gen 1 > $');
   });
 
   it('does not touch arguments that happen to equal a generator name', () => {

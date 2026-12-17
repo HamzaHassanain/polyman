@@ -46,7 +46,7 @@ export interface Folders {
 }
 
 export function makeFolders(): Folders {
-  const base = fs.realpathSync(
+  const base = fs.realpathSync.native(
     fs.mkdtempSync(path.join(os.tmpdir(), 'pm-safety-'))
   );
   const root = path.join(base, 'pairs');

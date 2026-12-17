@@ -913,6 +913,24 @@ describe('pulling.ts', () => {
       expect(fs.mkdirSync).toHaveBeenCalled();
     });
 
+    it('keeps statement review flags, including false', async () => {
+      mockSdk.getStatements.mockResolvedValue({
+        english: {
+          encoding: 'UTF-8',
+          name: 'P',
+          showInReview: false,
+          showCautionsAndGrammaticalFixes: true,
+        },
+        russian: { encoding: 'UTF-8', name: 'P' },
+      });
+      const result = await pulling.downloadStatements(asSdk(mockSdk), 1, 'dir');
+      expect(result.config.english).toMatchObject({
+        showInReview: false,
+        showCautionsAndGrammaticalFixes: true,
+      });
+      expect(result.config.russian).not.toHaveProperty('showInReview');
+    });
+
     it('should not create dir if it already exists', async () => {
       vi.mocked(fs.existsSync).mockReturnValue(true);
       mockSdk.getStatements.mockResolvedValue({
@@ -1143,6 +1161,60 @@ describe('pulling.ts', () => {
       expect(result.testset.groupsEnabled).toBe(true);
       expect(result.testset.groups).toEqual([{ name: 'g1' }]);
       expect(result.testset.pointsEnabled).toBe(true);
+    });
+
+    it('keeps a manual test interaction log', async () => {
+      mockSdk.getTests.mockResolvedValue([
+        {
+          index: 1,
+          manual: true,
+          input: 'x',
+          useInStatements: true,
+          interactionLogForStatement: '> 1',
+        },
+      ]);
+      mockSdk.getScript.mockResolvedValue('');
+      const result = await pulling.downloadTestsetAndBuildGenerationScripts(
+        asSdk(mockSdk),
+        1,
+        'dir',
+        'tests',
+        []
+      );
+      expect(result.testset.manualTests![0]).toMatchObject({
+        interactionLogForStatements: '> 1',
+      });
+    });
+
+    it('keeps statement example text and reads exact input bytes', async () => {
+      mockSdk.getTests.mockResolvedValue([
+        {
+          index: 1,
+          manual: true,
+          input: 'lossy',
+          inputBase64: Buffer.from('1\n\n\n2\n').toString('base64'),
+          useInStatements: true,
+          inputForStatement: '\\multitest\r\n\\testcase\r\n1',
+          outputForStatement: '\\multitest\n\\testcase\n2',
+        },
+      ]);
+      mockSdk.getScript.mockResolvedValue('');
+      const result = await pulling.downloadTestsetAndBuildGenerationScripts(
+        asSdk(mockSdk),
+        1,
+        'dir',
+        'tests',
+        []
+      );
+      expect(result.testset.manualTests![0]).toMatchObject({
+        inputForStatements: '\\multitest\n\\testcase\n1',
+        outputForStatements: '\\multitest\n\\testcase\n2',
+      });
+      expect(vi.mocked(fs.writeFileSync)).toHaveBeenCalledWith(
+        expect.stringContaining('m-01.in'),
+        '1\n\n\n2\n',
+        'utf-8'
+      );
     });
 
     it('does not create directories that already exist', async () => {

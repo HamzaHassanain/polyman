@@ -60,7 +60,14 @@ const resetSdk = (): void => {
     updateProblemInfo: resolved(),
     createProblem: resolved({ id: 99 }),
     // reads
-    getProblemInfo: resolved({ timeLimit: 1000, memoryLimit: 256 }),
+    getProblemInfo: resolved({
+      timeLimit: 1000,
+      memoryLimit: 256,
+      inputFile: 'stdin',
+      outputFile: 'stdout',
+      interactive: false,
+      runTwice: false,
+    }),
     getSolutions: resolved([{ name: 'main.cpp', tag: 'MA' }]),
     viewSolution: resolved('int main(){}\n'),
     getChecker: resolved('std::wcmp.cpp'),
@@ -107,6 +114,9 @@ const baseConfig: Record<string, unknown> = {
   problemId: 7,
   timeLimit: 1000,
   memoryLimit: 256,
+  inputFile: 'stdin',
+  outputFile: 'stdout',
+  interactive: false,
   solutions: [
     { name: 'main', source: './solutions/main.cpp', tag: 'MA' },
     { name: 'wa', source: './solutions/wa.cpp', tag: 'WA' },
@@ -334,6 +344,7 @@ describe('remote diff and push --dry-run', () => {
         ['generators/gen.cpp', 'gen\n'],
         ['statements/english/legend.tex', 'legend\n'],
         ['manual/m1.in', '1 2\n'],
+        ['testsets/tests/test2.txt', '3 4\n'],
       ]) {
         fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
         fs.writeFileSync(path.join(dir, file), text);

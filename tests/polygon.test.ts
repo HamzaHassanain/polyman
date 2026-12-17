@@ -953,6 +953,24 @@ describe('PolygonSDK', () => {
     });
   });
 
+  it('signs the same timestamp sent over the wire at a second boundary', async () => {
+    let nowCalls = 0;
+    vi.spyOn(Date, 'now').mockImplementation(
+      () => 1700000000000 + nowCalls++ * 1000
+    );
+    fetchMock.mockResolvedValue(makeJsonResponse({ status: 'OK', result: [] }));
+    await sdk.listProblems();
+    const params = parseFetchCall(fetchMock.mock.calls[0]).body;
+    const signature = params.get('apiSig')!;
+    const entries = [...params.entries()]
+      .filter(([key]) => key !== 'apiSig')
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    const text = `${signature.slice(0, 6)}/problems.list?${entries.map(([key, value]) => `${key}=${value}`).join('&')}#secret`;
+    expect(signature.slice(6)).toBe(
+      crypto.createHash('sha512').update(text).digest('hex')
+    );
+  });
+
   describe('retry of transient failures', () => {
     function makeStatusResponse(status: number, body: string) {
       return {
@@ -993,6 +1011,110 @@ describe('PolygonSDK', () => {
 
     afterEach(() => {
       vi.useRealTimers();
+    });
+
+    it('recovers after several transient HTML responses during an upload', async () => {
+      fetchMock
+        .mockResolvedValueOnce(makeHtmlResponse(200))
+        .mockResolvedValueOnce(makeHtmlResponse(200))
+        .mockResolvedValueOnce(makeHtmlResponse(503))
+        .mockResolvedValueOnce(okResponse(undefined));
+      expect((await settle(sdk.saveTest(1, 'tests', 1, '1 2'))).status).toBe(
+        'fulfilled'
+      );
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+    });
+
+    it('honors Retry-After on HTTP 429 even with a JSON FAILED envelope', async () => {
+      fetchMock
+        .mockResolvedValueOnce({
+          status: 429,
+          headers: new Headers({ 'Retry-After': '4' }),
+          ...makeJsonResponse({
+            status: 'FAILED',
+            comment: 'Too many requests',
+          }),
+        })
+        .mockResolvedValueOnce(okResponse(undefined));
+      const result = Promise.allSettled([sdk.saveTest(1, 'tests', 1, '1')]);
+      await vi.advanceTimersByTimeAsync(3999);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect((await result)[0].status).toBe('fulfilled');
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('uses exponential backoff and stops after four transient responses', async () => {
+      const times: number[] = [];
+      fetchMock.mockImplementation(() => {
+        times.push(Date.now());
+        return Promise.resolve(makeHtmlResponse(200));
+      });
+      expect((await settle(sdk.saveTest(1, 'tests', 1, '1'))).status).toBe(
+        'rejected'
+      );
+      expect(times.slice(1).map((t, i) => t - times[i])).toEqual([
+        1500, 3000, 6000,
+      ]);
+    });
+
+    it('does not retry too early when Retry-After exceeds the bounded retry window', async () => {
+      fetchMock.mockResolvedValue({
+        ...makeHtmlResponse(429),
+        headers: new Headers({ 'Retry-After': '120' }),
+      });
+      const r = await settle(sdk.saveTest(1, 'tests', 1, '1'));
+      expect(r.status).toBe('rejected');
+      expect(messageOf(r)).toContain('Retry-After 120s');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('never retries problem creation after rate limiting', async () => {
+      fetchMock.mockResolvedValue(makeHtmlResponse(429));
+      expect((await settle(sdk.createProblem('new'))).status).toBe('rejected');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('includes HTTP status and media type when HTML persists without leaking its body', async () => {
+      fetchMock.mockResolvedValue({
+        ...makeHtmlResponse(403),
+        headers: new Headers({ 'Content-Type': 'text/html; charset=UTF-8' }),
+        text: () => Promise.resolve('<html>key secret source private</html>'),
+      });
+      const r = await settle(sdk.saveFile(1, 'source', 'a.cpp', 'private'));
+      expect(messageOf(r)).toContain('HTTP 403');
+      expect(messageOf(r)).toContain('text/html');
+      expect(messageOf(r)).not.toContain('secret');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('serializes concurrent requests and continues after a rejected request', async () => {
+      let release!: () => void;
+      fetchMock
+        .mockImplementationOnce(
+          () =>
+            new Promise(resolve => {
+              release = () => resolve(okResponse(undefined));
+            })
+        )
+        .mockResolvedValueOnce({
+          status: 400,
+          ...makeJsonResponse({ status: 'FAILED', comment: 'bad' }),
+        })
+        .mockResolvedValueOnce(okResponse([]));
+      const first = sdk.saveTest(1, 'tests', 1, '1');
+      const second = sdk.saveTest(1, 'tests', 2, '2');
+      const third = sdk.listProblems();
+      const pending = Promise.allSettled([first, second, third]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      release();
+      const results = await pending;
+      expect(results.map(r => r.status)).toEqual([
+        'fulfilled',
+        'rejected',
+        'fulfilled',
+      ]);
     });
 
     it('retries a read once after a 502 and then succeeds', async () => {
@@ -1049,10 +1171,10 @@ describe('PolygonSDK', () => {
       expect(call.url).toContain('/problem.saveFile');
     });
 
-    it('fails after exactly one retry on two network errors and names the method', async () => {
+    it('stops after four attempts on repeated network errors and names the method', async () => {
       fetchMock.mockRejectedValue(new Error('ECONNRESET'));
       const r = await settle(sdk.getProblemInfo(5));
-      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(fetchMock).toHaveBeenCalledTimes(4);
       expect(r.status).toBe('rejected');
       const message = messageOf(r);
       expect(message).toContain('problem.info');
@@ -1117,7 +1239,7 @@ describe('PolygonSDK', () => {
       }
     );
 
-    it('fails with exit code 4 after two 5xx answers', async () => {
+    it('fails with exit code 4 after repeated 5xx answers', async () => {
       fetchMock.mockResolvedValue(makeStatusResponse(502, 'bad gateway'));
       const r = await settle(sdk.listProblems());
       const reason: unknown = r.status === 'rejected' ? r.reason : undefined;
@@ -1125,10 +1247,10 @@ describe('PolygonSDK', () => {
       expect((reason as PolymanError).exitCode).toBe(4);
     });
 
-    it('fails after exactly one retry on two 5xx answers', async () => {
+    it('stops after four attempts on repeated 5xx answers', async () => {
       fetchMock.mockResolvedValue(makeStatusResponse(502, 'bad gateway'));
       const r = await settle(sdk.listProblems());
-      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(fetchMock).toHaveBeenCalledTimes(4);
       expect(r.status).toBe('rejected');
       expect(messageOf(r)).toContain('problems.list');
     });
@@ -1206,6 +1328,7 @@ describe('PolygonSDK', () => {
 
     it.each([
       ['updateWorkingCopy', (s: PolygonSDK) => s.updateWorkingCopy(1)],
+      ['deleteStatement', (s: PolygonSDK) => s.deleteStatement(1, 'english')],
       ['discardWorkingCopy', (s: PolygonSDK) => s.discardWorkingCopy(1)],
       [
         'saveValidatorTest',
@@ -1255,7 +1378,7 @@ describe('PolygonSDK', () => {
     it('throws instead of returning an HTML page when a raw call keeps failing', async () => {
       fetchMock.mockResolvedValue(makeHtmlResponse(200));
       const r = await settle(sdk.viewFile(1, 'source', 'a.cpp'));
-      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(fetchMock).toHaveBeenCalledTimes(4);
       expect(r.status).toBe('rejected');
       const message = messageOf(r);
       expect(message).toContain('problem.viewFile');
@@ -1265,7 +1388,7 @@ describe('PolygonSDK', () => {
     it('throws instead of returning a 5xx body when a raw call keeps failing', async () => {
       fetchMock.mockResolvedValue(makeStatusResponse(524, 'timeout'));
       const r = await settle(sdk.getTestAnswer(1, 'tests', 1));
-      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(fetchMock).toHaveBeenCalledTimes(4);
       expect(r.status).toBe('rejected');
       expect(messageOf(r)).toContain('problem.testAnswer');
     });

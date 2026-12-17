@@ -54,6 +54,7 @@ vi.mock('../src/polygon', () => {
 });
 vi.mock('../src/formatter', () => ({
   fmt: {
+    setSecrets: vi.fn(),
     step: vi.fn(),
     stepComplete: vi.fn(),
     info: vi.fn(),
@@ -647,6 +648,20 @@ describe('steps.ts', () => {
   });
 
   describe('stepGenerateTestsForVerification', () => {
+    it('verifies manual-only problems without a generators property', async () => {
+      const config = baseConfig({
+        testsets: [
+          { name: 'tests', manualTests: [{ index: 1, input: '1.in' }] },
+        ],
+      });
+      delete config.generators;
+      await steps.stepGenerateTestsForVerification(1, config);
+      expect(testset.generateAllTestsets).toHaveBeenCalledWith(
+        config.testsets,
+        []
+      );
+    });
+
     it('should call generateAllTestsets', async () => {
       const config = baseConfig({
         generators: [{ name: 'g', source: 'g.cpp' }],
@@ -975,12 +990,53 @@ describe('steps.ts', () => {
   });
 
   describe('stepCommitChanges', () => {
-    it('should commit via sdk', async () => {
+    it('prints cautions and still commits, even when HARD or unreadable', async () => {
+      const cautions = {
+        common: [
+          {
+            type: 'NO_TAGS',
+            severity: 'HARD',
+            category: 'COMMON',
+            message: 'No tags',
+            parameters: [],
+          },
+        ],
+        statement: [],
+        structure: [],
+        issues: [],
+        packageReadinessIssues: [{ type: 'NO_TESTS', message: 'No tests' }],
+        latestPackageWarnings: [],
+      };
+      const getCautions = vi.fn().mockResolvedValue(cautions);
       const sdk = {
+        getCautions,
+        commitChanges: vi.fn().mockResolvedValue(undefined),
+      } as any;
+      await steps.stepCommitChanges(1, sdk, 5, 'msg', true);
+      expect(formatter.fmt.warning).toHaveBeenCalledWith(
+        '  HARD NO_TAGS: No tags'
+      );
+      expect(formatter.fmt.warning).toHaveBeenCalledWith(
+        '  NO_TESTS: No tests'
+      );
+      expect(sdk.commitChanges).toHaveBeenCalledTimes(1);
+
+      getCautions.mockRejectedValue(new Error('403'));
+      await steps.stepCommitChanges(1, sdk, 5, 'msg', true);
+      expect(formatter.fmt.warning).toHaveBeenCalledWith(
+        expect.stringContaining('Could not read cautions')
+      );
+      expect(sdk.commitChanges).toHaveBeenCalledTimes(2);
+    });
+
+    it('should commit via sdk without reading cautions by default', async () => {
+      const sdk = {
+        getCautions: vi.fn(),
         commitChanges: vi.fn().mockResolvedValue(undefined),
       } as any;
       await steps.stepCommitChanges(1, sdk, 5, 'msg');
       expect(sdk.commitChanges).toHaveBeenCalledWith(5, { message: 'msg' });
+      expect(sdk.getCautions).not.toHaveBeenCalled();
     });
   });
 
@@ -1683,6 +1739,7 @@ describe('steps.ts', () => {
         7,
         '/dir',
         baseConfig(),
+        false,
         failures
       );
       expect(failures).toEqual(['solution java-sol: boom']);
@@ -2155,7 +2212,7 @@ describe('steps.ts', () => {
           { name: 'wa', source: 'wa.cpp', tag: 'WA' },
         ],
       });
-      await steps.stepUploadSolutions(1, {} as any, 7, '/p', config, []);
+      await steps.stepUploadSolutions(1, {} as any, 7, '/p', config, false, []);
       expect(addAction.mock.calls.map(call => call[0])).toEqual([
         { component: 'solution', name: 'main', action: 'upload', ok: true },
         {

@@ -8,14 +8,21 @@ import path from 'path';
 import { CheckerTest, PolygonSDK, ValidatorTest } from '../../polygon';
 import type ConfigFile from '../../types';
 import { fmt } from '../../formatter';
+import { report } from '../../report';
 import { insideProblem, isCppSource, logError, throwError } from '../utils';
-import { normalizeLineEndingsFromSystemToRemote } from './utils';
+import { testTextToRemote } from './test-text';
 import { LocalManualTest, LocalTestset, TestOptions } from '../../types';
 import { readScriptText, toPolygonScript } from '../script-parser';
 import { getResolvedTests } from '../testset';
+import { taskType } from '../task-config';
+import {
+  emptyCheckerFields,
+  localOnlyCheckerWarning,
+} from './upload-validation';
 import {
   STATEMENT_SECTIONS,
   readGeneratorPayload,
+  readManualTestPayload,
   readNormalizedFile,
   readSolutionPayload,
   readSourcePayload,
@@ -139,6 +146,46 @@ export async function uploadSolutions(
 }
 
 /**
+ * Deletes remote solutions that Config.json no longer lists (`push --prune`).
+ * Names are listed before anything is deleted. Nothing is deleted when the
+ * remote list cannot be read or a local solution has no usable file name, and
+ * a failed delete is recorded and does not stop the others.
+ *
+ * @returns {Promise<string[]>} The remote names that were deleted
+ */
+export async function pruneSolutions(
+  sdk: PolygonSDK,
+  problemId: number,
+  config: ConfigFile,
+  failures: string[] = []
+): Promise<string[]> {
+  const local = new Set(
+    (config.solutions ?? []).map(s => path.basename(s.source))
+  );
+  if (local.size === 0) return [];
+  let extra: string[];
+  try {
+    extra = (await sdk.getSolutions(problemId))
+      .map(s => s.name)
+      .filter(name => !local.has(name));
+  } catch (error) {
+    recordFailure(failures, 'prune solutions', error);
+    return [];
+  }
+  const deleted: string[] = [];
+  for (const name of extra) {
+    fmt.warning(`  ⚠️  Pruning remote solution: ${name}`);
+    try {
+      await sdk.deleteSolution(problemId, name);
+      deleted.push(name);
+    } catch (error) {
+      recordFailure(failures, `prune solution ${name}`, error);
+    }
+  }
+  return deleted;
+}
+
+/**
  * Uploads checker to Polygon.
  *
  * @param {PolygonSDK} sdk - Polygon SDK instance
@@ -225,8 +272,8 @@ export async function uploadChecker(
             };
 
             for (const [position, test] of testsData.tests.entries()) {
-              // Empty input, output and answer are valid checker tests (an
-              // empty contestant output, say); only absence is an error.
+              // Exact-empty cases are valid locally, but Polygon cannot add
+              // them. Keep them local with a warning after checking presence.
               const { input, output, answer, expectedVerdict } = test;
               if (
                 typeof input !== 'string' ||
@@ -248,13 +295,20 @@ export async function uploadChecker(
               }
 
               const index = indexes[position] ?? takeNextIndex();
+              const empty = emptyCheckerFields(test);
+              if (empty.length) {
+                const warning = localOnlyCheckerWarning(index, empty);
+                fmt.warning(warning);
+                report.addWarning(warning);
+                continue;
+              }
               try {
                 await sdk.saveCheckerTest(
                   problemId,
                   index,
-                  normalizeLineEndingsFromSystemToRemote(input),
-                  normalizeLineEndingsFromSystemToRemote(output),
-                  normalizeLineEndingsFromSystemToRemote(answer),
+                  testTextToRemote(input),
+                  testTextToRemote(output),
+                  testTextToRemote(answer),
                   expectedVerdict
                 );
               } catch (error) {
@@ -339,7 +393,7 @@ export async function uploadValidator(
                   await sdk.saveValidatorTest(
                     problemId,
                     test.index ? test.index : index++,
-                    normalizeLineEndingsFromSystemToRemote(test.input),
+                    testTextToRemote(test.input),
                     validatorVerdict
                   );
                 } catch (error) {
@@ -438,10 +492,7 @@ export async function uploadStatements(
   failures: string[] = []
 ): Promise<number> {
   let count = 0;
-
-  if (!config.statements) {
-    return count;
-  }
+  if (!config.statements) return count;
 
   for (const [lang, statement] of Object.entries(config.statements)) {
     try {
@@ -460,7 +511,16 @@ export async function uploadStatements(
         }
       }
 
-      await sdk.saveStatement(problemId, lang, statementData);
+      await sdk.saveStatement(problemId, lang, {
+        ...statementData,
+        ...(statement.showInReview !== undefined && {
+          showInReview: statement.showInReview,
+        }),
+        ...(statement.showCautionsAndGrammaticalFixes !== undefined && {
+          showCautionsAndGrammaticalFixes:
+            statement.showCautionsAndGrammaticalFixes,
+        }),
+      });
       count++;
     } catch (error) {
       fmt.warning(
@@ -542,6 +602,7 @@ export async function uploadTestsets(
   }
 
   for (const testset of config.testsets) {
+    const priorFailures = failures.length;
     try {
       // Read the script up front so a missing scriptFile aborts before we
       // clear the remote testset. Resolve scriptFile against problemDir,
@@ -550,11 +611,19 @@ export async function uploadTestsets(
 
       // Likewise refuse manual test paths outside the problem folder before
       // anything is cleared on Polygon.
-      const manualPaths = (testset.manualTests ?? []).map(m =>
-        insideProblem(problemDir, m.input)
-      );
+      for (const m of testset.manualTests ?? [])
+        insideProblem(problemDir, m.input);
 
-      await clearTestset(sdk, problemId, testset.name, failures);
+      // Even zero points require Polygon point mode before the first saveTest.
+      if (
+        testset.pointsEnabled ||
+        testset.manualTests?.some(test => test.points !== undefined) ||
+        testset.groups?.some(group => group.points !== undefined)
+      )
+        await sdk.enablePoints(problemId, true);
+
+      if (!(await clearTestset(sdk, problemId, testset.name, failures)))
+        continue;
 
       if (testset.groupsEnabled) {
         try {
@@ -571,7 +640,7 @@ export async function uploadTestsets(
       manualsCount += await uploadManualTests(
         sdk,
         problemId,
-        manualPaths,
+        problemDir,
         testset,
         failures
       );
@@ -580,12 +649,12 @@ export async function uploadTestsets(
       // resolves generator tokens against source file names (without
       // extension) rather than Config.json names, so rewrite those first.
       const generators = config.generators ?? [];
+      let scriptUploaded = false;
       try {
-        await sdk.saveScript(
-          problemId,
-          testset.name,
-          toPolygonScript(scriptText, generators)
-        );
+        const source = toPolygonScript(scriptText, generators);
+        if (source.trim())
+          await sdk.saveScript(problemId, testset.name, source);
+        scriptUploaded = true;
       } catch (error) {
         logError(error);
         recordFailure(failures, `testset ${testset.name} script`, error);
@@ -609,7 +678,12 @@ export async function uploadTestsets(
       // testInput. One call per group.
       const indicesByGroup = new Map<string, number[]>();
       for (const t of allTests) {
-        if (t.source.kind !== 'generator' || t.group === undefined) continue;
+        if (
+          !scriptUploaded ||
+          t.source.kind !== 'generator' ||
+          t.group === undefined
+        )
+          continue;
         const list = indicesByGroup.get(t.group) ?? [];
         list.push(t.index);
         indicesByGroup.set(t.group, list);
@@ -627,7 +701,44 @@ export async function uploadTestsets(
         }
       }
 
-      testsCount += allTests.length;
+      // Standard tasks need the same explicit group weights/dependencies as
+      // linked task exports. Assign a group's maximum to its final test.
+      if (
+        failures.length === priorFailures &&
+        taskType(config) === 'standard' &&
+        testset.groups?.some(group => group.points !== undefined)
+      ) {
+        await sdk.enablePoints(problemId, true);
+        for (const group of testset.groups) {
+          if (group.points !== undefined) {
+            const members = allTests.filter(test => test.group === group.name);
+            if (!members.length)
+              throw new Error(`Scoring group ${group.name} is empty`);
+            for (const [position, member] of members.entries())
+              await sdk.saveTest(problemId, testset.name, member.index, '', {
+                testPoints: position === members.length - 1 ? group.points : 0,
+              });
+          }
+          // Only groups that score by points get a default policy; others
+          // keep Polygon's setting unless Config.json names one.
+          const scored = group.points !== undefined;
+          const policy =
+            group.pointsPolicy ?? (scored ? 'COMPLETE_GROUP' : undefined);
+          const feedback =
+            group.feedbackPolicy ?? (scored ? 'COMPLETE' : undefined);
+          if (!scored && !policy && !feedback && !group.dependencies?.length)
+            continue;
+          await sdk.saveTestGroup(problemId, testset.name, group.name, {
+            ...(policy ? { pointsPolicy: policy } : {}),
+            ...(feedback ? { feedbackPolicy: feedback } : {}),
+            dependencies: (group.dependencies ?? []).join(','),
+          });
+        }
+      }
+
+      testsCount += allTests.filter(
+        t => scriptUploaded || t.source.kind !== 'generator'
+      ).length;
     } catch (error) {
       logError(error);
       recordFailure(failures, `testset ${testset.name}`, error);
@@ -657,6 +768,17 @@ export async function updateProblemInfo(
   if (config.outputFile) info['outputFile'] = config.outputFile;
   if (config.interactive !== undefined)
     info['interactive'] = config.interactive;
+  if (config.skipDuplicatedTestsValidation !== undefined)
+    info['skipDuplicatedTestsValidation'] =
+      config.skipDuplicatedTestsValidation;
+  if (config.wellFormed !== undefined) info['wellFormed'] = config.wellFormed;
+  // Polygon documents this flag as available only for interactive problems.
+  if (
+    config.interactive &&
+    config.useInteractionLogInExampleTests !== undefined
+  )
+    info['useInteractionLogInExampleTests'] =
+      config.useInteractionLogInExampleTests;
   if (config.timeLimit) info['timeLimit'] = config.timeLimit;
   if (config.memoryLimit) info['memoryLimit'] = config.memoryLimit;
 
@@ -668,19 +790,26 @@ async function clearTestset(
   problemId: number,
   testsetName: string,
   failures: string[]
-): Promise<void> {
-  const allPromises = [
-    sdk.enableGroups(problemId, testsetName, false),
-    sdk.saveScript(problemId, testsetName, ' '),
-    sdk.enableGroups(problemId, testsetName, false),
-  ];
+): Promise<boolean> {
   try {
-    await Promise.all(allPromises);
+    // Clearing the script removes generated tests, not the old manual inputs.
+    // Read again after clearing: FreeMarker tests cannot be deleted directly.
+    await sdk.clearScript(problemId, testsetName);
+    const remaining = await sdk.getTests(problemId, testsetName, true);
+    if (!Array.isArray(remaining)) throw new Error('Invalid remote test list');
+    const manualIndices = remaining
+      .filter(test => test.manual)
+      .map(test => test.index);
+    if (manualIndices.length)
+      await sdk.deleteTests(problemId, testsetName, manualIndices);
+    await sdk.enableGroups(problemId, testsetName, false);
+    return true;
   } catch (error) {
     fmt.warning(
       `  ⚠️  Failed to clear testset: ${testsetName}: ${describeError(error)}`
     );
     recordFailure(failures, `testset ${testsetName} clear`, error);
+    return false;
   }
 }
 
@@ -695,47 +824,47 @@ async function clearTestset(
 async function uploadManualTests(
   sdk: PolygonSDK,
   problemId: number,
-  manualPaths: string[],
+  problemDir: string,
   testset: LocalTestset,
   failures: string[]
 ): Promise<number> {
   const ready: Array<{ m: LocalManualTest; input: string }> = [];
-  for (const [position, m] of (testset.manualTests ?? []).entries()) {
+  for (const m of testset.manualTests ?? []) {
     const label = `testset ${testset.name} manual test ${m.input}`;
     try {
-      const testPath = manualPaths[position];
-      if (!fs.existsSync(testPath)) {
-        throw new Error(`Manual test file not found: ${m.input}`);
-      }
-      ready.push({ m, input: readNormalizedFile(testPath) });
+      ready.push({
+        m,
+        input: readManualTestPayload(problemDir, testset, m.index),
+      });
     } catch (error) {
       logError(error);
       recordFailure(failures, label, error);
     }
   }
 
-  const results = await Promise.allSettled(
-    ready.map(({ m, input }) => {
+  let uploaded = 0;
+  for (const { m, input } of ready) {
+    try {
       const options: TestOptions = {};
       if (m.group !== undefined) options.testGroup = m.group;
       if (m.points !== undefined) options.testPoints = m.points;
       if (m.useInStatements) options.testUseInStatements = true;
-      return sdk.saveTest(problemId, testset.name, m.index, input, options);
-    })
-  );
-
-  let uploaded = 0;
-  for (const [i, result] of results.entries()) {
-    if (result.status === 'fulfilled') {
+      if (m.inputForStatements !== undefined)
+        options.testInputForStatements = m.inputForStatements;
+      if (m.outputForStatements !== undefined)
+        options.testOutputForStatements = m.outputForStatements;
+      if (m.interactionLogForStatements !== undefined)
+        options.testInteractionLogForStatements = m.interactionLogForStatements;
+      await sdk.saveTest(problemId, testset.name, m.index, input, options);
       uploaded++;
-      continue;
+    } catch (error) {
+      logError(error);
+      recordFailure(
+        failures,
+        `testset ${testset.name} manual test ${m.input}`,
+        error
+      );
     }
-    logError(result.reason);
-    recordFailure(
-      failures,
-      `testset ${testset.name} manual test ${ready[i].m.input}`,
-      result.reason
-    );
   }
   return uploaded;
 }

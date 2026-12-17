@@ -12,7 +12,8 @@ import { skillsIndex } from '../skills';
 import { chatSystemPrompt } from '../workflow/prompts';
 
 /** Where the spec lives inside the problem folder. */
-export const NOTES_PATH = join('.polyman', 'agent', 'notes.md');
+// Posix separators on purpose: it is shown to the user and the model; join() converts it on use.
+export const NOTES_PATH = '.polyman/agent/notes.md';
 
 /** What the builder needs. */
 export interface ChatPromptBuilderOptions {

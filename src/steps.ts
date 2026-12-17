@@ -43,6 +43,7 @@ import {
 import {
   updateProblemInfo,
   uploadSolutions,
+  pruneSolutions,
   uploadChecker,
   uploadValidator,
   uploadGenerators,
@@ -116,6 +117,7 @@ import {
 import path from 'path';
 import fs from 'fs';
 import type ConfigFile from './types';
+import type { PolygonExport } from './helpers/remote/task-export';
 import type { LocalTestset, LocalSolution } from './types';
 
 // ============================================================================
@@ -141,6 +143,11 @@ export function stepCopyTemplateFiles(
   copyTemplate(
     path.resolve(__dirname, '../template'),
     path.resolve(process.cwd(), directory)
+  );
+  // npm drops .gitignore from packages, so write it here.
+  fs.writeFileSync(
+    path.resolve(process.cwd(), directory, '.gitignore'),
+    '.polyman/\n'
   );
   fmt.stepComplete('Template files copied');
 }
@@ -215,6 +222,7 @@ export async function stepCompileValidator(
   config: ConfigFile
 ): Promise<void> {
   fmt.step(stepNum, 'Compiling Validator');
+  ensureValidatorExists(config.validator);
   await compileValidator(config.validator);
   fmt.stepComplete('Validator compiled');
 }
@@ -224,6 +232,7 @@ export async function stepValidateAllTestsets(
   config: ConfigFile
 ): Promise<void> {
   fmt.step(stepNum, 'Validating All Testsets');
+  ensureValidatorExists(config.validator);
   await validateAllTestsets(config.validator, config.testsets!);
   fmt.stepComplete('All testsets validated');
 }
@@ -235,6 +244,7 @@ export async function stepValidateSingleTest(
   testIndex: number
 ): Promise<void> {
   fmt.step(stepNum, `Validating Test ${testIndex}`);
+  ensureValidatorExists(config.validator);
   await validateSingleTest(config.validator, testsetName, testIndex);
   fmt.stepComplete(`Test ${testIndex} validated`);
 }
@@ -246,6 +256,7 @@ export async function stepValidateGroup(
   groupName: string
 ): Promise<void> {
   fmt.step(stepNum, `Validating Group '${groupName}'`);
+  ensureValidatorExists(config.validator);
   await validateGroup(config.validator, testset, groupName);
   fmt.stepComplete(`Group '${groupName}' validated`);
 }
@@ -256,6 +267,7 @@ export async function stepValidateTestset(
   testsetName: string
 ): Promise<void> {
   fmt.step(stepNum, 'Validating Tests');
+  ensureValidatorExists(config.validator);
   await validateTestset(config.validator, testsetName);
   fmt.stepComplete('Tests validated');
 }
@@ -553,13 +565,14 @@ export async function stepGenerateTestsForVerification(
   config: ConfigFile
 ): Promise<void> {
   fmt.step(stepNum, 'Generating Tests');
+  const generators = config.generators ?? [];
   fmt.info(
-    `  ${fmt.infoIcon()} Found ${fmt.highlight(config.generators!.length.toString())} generator(s)`
+    `  ${fmt.infoIcon()} Found ${fmt.highlight(generators.length.toString())} generator(s)`
   );
   fmt.info(
     `  ${fmt.infoIcon()} Found ${fmt.highlight(config.testsets!.length.toString())} testset(s)`
   );
-  await generateAllTestsets(config.testsets!, config.generators!);
+  await generateAllTestsets(config.testsets!, generators);
   fmt.stepComplete('All tests generated successfully');
 }
 
@@ -574,6 +587,7 @@ export async function stepValidateGeneratedTests(
   config: ConfigFile
 ): Promise<void> {
   fmt.step(stepNum, 'Validating Generated Tests');
+  ensureValidatorExists(config.validator);
   await validateAllTestsets(config.validator, config.testsets!);
   fmt.stepComplete('All generated tests are valid');
 }
@@ -645,6 +659,7 @@ export async function stepVerifySolutionsAgainstMainCorrect(
       `    ${fmt.dim('→')} Checking ${fmt.highlight(solution.name)} ${fmt.dim(`(${solution.tag})`)}`
     );
     try {
+      ensureCheckerExists(config.checker);
       await startTheComparisonProcess(
         config.checker,
         mainSolution,
@@ -1011,16 +1026,38 @@ export function stepDisplayProblemView(
 }
 
 /**
+ * Prints Polygon's cautions before a commit (`remote commit --cautions`).
+ * Advisory only: a failed lookup or a HARD caution never blocks the commit.
+ * Opt-in because it is one more API call per commit.
+ */
+async function showCautions(sdk: PolygonSDK, problemId: number): Promise<void> {
+  try {
+    const c = await sdk.getCautions(problemId);
+    const lines = [
+      ...[...c.common, ...c.statement, ...c.structure, ...c.issues].map(
+        x => `${x.severity} ${x.type}: ${x.message}`
+      ),
+      ...c.packageReadinessIssues.map(x => `${x.type}: ${x.message}`),
+    ];
+    for (const line of lines) fmt.warning(`  ${line}`);
+  } catch (error) {
+    fmt.warning(`  Could not read cautions: ${errorText(error)}`);
+  }
+}
+
+/**
  * Step: Commit changes to Polygon
  */
 export async function stepCommitChanges(
   stepNum: number,
   sdk: PolygonSDK,
   problemId: number,
-  message: string
+  message: string,
+  cautions = false
 ): Promise<void> {
   fmt.step(stepNum, 'Committing Changes to Polygon');
   fmt.info(`  ${fmt.infoIcon()} Message: "${message}"`);
+  if (cautions) await showCautions(sdk, problemId);
   await recordAction(
     { component: 'problem', name: problemId.toString(), action: 'commit' },
     () => sdk.commitChanges(problemId, { message })
@@ -1275,6 +1312,15 @@ export async function stepDownloadProblemFilesAndSetUpConfig(
     inputFile: info.inputFile,
     outputFile: info.outputFile,
     interactive: info.interactive,
+    ...(info.skipDuplicatedTestsValidation !== undefined
+      ? { skipDuplicatedTestsValidation: info.skipDuplicatedTestsValidation }
+      : {}),
+    ...(info.wellFormed !== undefined ? { wellFormed: info.wellFormed } : {}),
+    ...(info.interactive && info.useInteractionLogInExampleTests !== undefined
+      ? {
+          useInteractionLogInExampleTests: info.useInteractionLogInExampleTests,
+        }
+      : {}),
     statements: statementsResult.config,
     solutions: solutionsResult.data,
     checker: checkerResult.data,
@@ -1558,11 +1604,18 @@ export async function stepDiffProblem(
   sdk: PolygonSDK,
   problemId: number,
   problemDir: string,
-  config: ConfigFile
+  config: ConfigFile,
+  taskExport?: PolygonExport
 ): Promise<ProblemDiff> {
   fmt.step(stepNum, 'Comparing With Polygon');
 
-  const diff = await diffProblem(sdk, problemId, problemDir, config);
+  const diff = await diffProblem(
+    sdk,
+    problemId,
+    problemDir,
+    config,
+    taskExport
+  );
   for (const component of diff.components) {
     report.addDiffComponent(component);
   }
@@ -1714,6 +1767,7 @@ export async function stepUploadSolutions(
   problemId: number,
   problemDir: string,
   config: ConfigFile,
+  prune = false,
   failures: string[] = []
 ): Promise<void> {
   fmt.step(stepNum, 'Uploading Solutions');
@@ -1730,6 +1784,14 @@ export async function stepUploadSolutions(
   fmt.info(
     `  ${fmt.infoIcon()} Uploaded ${fmt.highlight(count.toString())} solution(s)`
   );
+  // Never prune after a failed upload: a solution that failed to upload may
+  // still be the only remote copy.
+  if (prune && failures.length === failuresBefore) {
+    const deleted = await pruneSolutions(sdk, problemId, config, failures);
+    fmt.info(
+      `  ${fmt.infoIcon()} Pruned ${fmt.highlight(deleted.length.toString())} remote solution(s)`
+    );
+  }
   completeUploadStep(
     'Solutions uploaded',
     failures,
@@ -1751,6 +1813,8 @@ export async function stepUploadChecker(
   failures: string[] = []
 ): Promise<void> {
   fmt.step(stepNum, 'Uploading Checker');
+  const checker = config.checker;
+  ensureCheckerExists(checker);
   const failuresBefore = failures.length;
 
   const count = await uploadChecker(
@@ -1762,7 +1826,7 @@ export async function stepUploadChecker(
   ).catch((error: unknown) => {
     report.addAction({
       component: 'checker',
-      name: config.checker.name,
+      name: checker.name,
       action: 'upload',
       ok: false,
       error: errorText(error),
@@ -1776,11 +1840,11 @@ export async function stepUploadChecker(
     );
   }
   completeUploadStep(
-    config.checker.isStandard ? 'Standard Checker Updated' : 'Checker uploaded',
+    checker.isStandard ? 'Standard Checker Updated' : 'Checker uploaded',
     failures,
     failuresBefore,
     'checker',
-    [config.checker.name]
+    [checker.name]
   );
 }
 
@@ -2034,6 +2098,35 @@ export async function stepPromptCreateProblem(
   }
 
   return shouldProceed;
+}
+
+/** Asks for a yes before an outward-facing change; `--yes` skips the prompt. */
+export async function stepConfirmChange(
+  stepNum: number,
+  lines: string[],
+  options: { yes?: boolean | undefined } = {}
+): Promise<boolean> {
+  fmt.step(stepNum, 'Confirm Change');
+  for (const line of lines) fmt.info(`  ${fmt.infoIcon()} ${line}`);
+  if (options.yes) {
+    fmt.stepComplete('Confirmed via --yes');
+    return true;
+  }
+  const blocked = promptBlockedReason();
+  if (blocked)
+    throw new NonInteractiveError(`${blocked}; pass --yes to confirm`);
+  const readline = await import('readline');
+  const rl = readline.createInterface({
+    input: process.stdin,
+    output: process.stdout,
+  });
+  const answer = await new Promise<string>(resolve =>
+    rl.question('\n  Continue? (yes/no): ', resolve)
+  );
+  rl.close();
+  const ok = ['yes', 'y'].includes(answer.trim().toLowerCase());
+  if (!ok) fmt.stepComplete('User cancelled');
+  return ok;
 }
 
 /**

@@ -611,7 +611,10 @@ describe('diffing.ts', () => {
         })
       );
 
-      expect(components.map(entry => entry.name)).toEqual(['english/legend']);
+      expect(components.map(entry => entry.name)).toEqual([
+        'english/name',
+        'english/legend',
+      ]);
     });
 
     it('warns when statements cannot be read', async () => {
@@ -679,7 +682,7 @@ describe('diffing.ts', () => {
     it('ignores the empty lines Polygon drops from a saved script', async () => {
       // Real answer from Polygon after a push: the blank line is gone.
       const { sdk } = buildSdk({
-        getScript: '<#-- header -->\r\ngen 1 2 > $\r\n',
+        getScript: 'gen 1 2 > $\r\n',
       });
 
       const { components } = await diffProblem(
@@ -754,6 +757,30 @@ describe('diffing.ts', () => {
 
       expect(statusOf(components, 'manual-test', 'tests/1')).toBe('same');
       expect(mocks['getTestInput']).toHaveBeenCalledWith(7, 'tests', 1);
+    });
+
+    it('calls a manual test with blank lines same as what push sends on Linux', async () => {
+      vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
+      const { sdk } = buildSdk({
+        getTestInput: '1\r\n\r\n\r\n\r\n2\r\n',
+      });
+      const config = asConfig({
+        testsets: [
+          {
+            name: 'tests',
+            manualTests: [
+              {
+                index: 1,
+                input: write('manual/tests/m-01.in', '1\n\n\n\n2\n'),
+              },
+            ],
+          },
+        ],
+      });
+
+      const { components } = await diffProblem(sdk, 7, dir, config);
+
+      expect(statusOf(components, 'manual-test', 'tests/1')).toBe('same');
     });
 
     it('warns about a manual test Polygon refuses instead of calling it changed', async () => {
@@ -874,6 +901,7 @@ describe('diffing.ts', () => {
         'solution',
         'checker',
         'generator',
+        'statement',
         'statement',
         'generator-script',
       ]);

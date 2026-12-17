@@ -5,6 +5,7 @@
  */
 
 import chalk from 'chalk';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   createTheme,
   getTheme,
@@ -63,9 +64,31 @@ export const themes: Readonly<Record<BuiltInThemeName, Theme>> = {
  * fmt.success('Directory created!');
  * fmt.stepComplete('Done');
  */
+interface FormatterState {
+  target: OutputTarget;
+  secrets: string[];
+  errorSink: ErrorSink | null;
+}
+
 export class Formatter {
-  private target: OutputTarget = 'stdout';
-  private errorSink: ErrorSink | null = null;
+  private readonly contexts = new AsyncLocalStorage<FormatterState>();
+  private readonly defaultState: FormatterState = {
+    target: 'stdout',
+    secrets: [],
+    errorSink: null,
+  };
+
+  private get state(): FormatterState {
+    return this.contexts.getStore() ?? this.defaultState;
+  }
+
+  /** Isolate output routing, credentials and error listeners for one batch job. */
+  isolate<T>(work: () => T): T {
+    return this.contexts.run(
+      { ...this.state, secrets: [...this.state.secrets] },
+      work
+    );
+  }
   private registry = new Map<ThemeName, Theme>(Object.entries(themes));
 
   /**
@@ -123,7 +146,7 @@ export class Formatter {
    * @param {OutputTarget} target - Stream to print to
    */
   setOutput(target: OutputTarget): void {
-    this.target = target;
+    this.state.target = target;
   }
 
   /**
@@ -131,7 +154,7 @@ export class Formatter {
    * @returns {OutputTarget} 'stdout' or 'stderr'
    */
   getOutput(): OutputTarget {
-    return this.target;
+    return this.state.target;
   }
 
   /**
@@ -140,11 +163,22 @@ export class Formatter {
    * @param {ErrorSink | null} sink - Listener for error messages
    */
   setErrorSink(sink: ErrorSink | null): void {
-    this.errorSink = sink;
+    this.state.errorSink = sink;
+  }
+
+  /** Redact registered API credentials from human-readable output too. */
+  setSecrets(values: string[]): void {
+    this.state.secrets = values.filter(Boolean);
   }
 
   private print(...parts: string[]): void {
-    if (this.target === 'stderr') {
+    parts = parts.map(part =>
+      this.state.secrets.reduce(
+        (value, secret) => value.split(secret).join('[REDACTED]'),
+        part
+      )
+    );
+    if (this.state.target === 'stderr') {
       console.error(...parts);
     } else {
       console.log(...parts);
@@ -169,7 +203,7 @@ export class Formatter {
    */
   error(message: string) {
     this.print(this.theme.error(message));
-    this.errorSink?.(message);
+    this.state.errorSink?.(message);
   }
 
   /**

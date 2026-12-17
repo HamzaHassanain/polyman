@@ -8,7 +8,17 @@
 import * as crypto from 'crypto';
 import { PolymanError } from './errors';
 import type {
+  Issue,
+  IssueType,
+  IssueUpdate,
+  ProblemAccess,
+  RenderStatements,
+  Invocation,
+  InvocationDetails,
   Problem,
+  ProblemCautions,
+  SaveStressOptions,
+  Stress,
   ProblemInfo,
   Statement,
   File,
@@ -20,6 +30,7 @@ import type {
   ValidatorTest,
   CheckerTest,
   TestOptions,
+  Material,
 } from './types';
 
 // Re-export types for convenience
@@ -85,14 +96,16 @@ export interface PolygonConfig {
 }
 
 /**
- * Wait before the single retry of a Polygon call, in milliseconds.
+ * Initial retry delay; safe calls use bounded exponential backoff.
  *
  * @internal
  */
 const RETRY_DELAY_MS = 1500;
+const MAX_ATTEMPTS = 4;
+const MAX_RETRY_AFTER_MS = 60000;
 
 /**
- * Methods that `request()` repeats once after a transient failure (network
+ * Methods that `request()` may repeat after a transient failure (network
  * error, HTTP 5xx, or an HTML page instead of JSON). A method is listed only
  * if a second call leaves Polygon in the same state as one call: reads, and
  * uploads that replace the same named item.
@@ -139,6 +152,14 @@ const RETRYABLE_METHODS: ReadonlySet<string> = new Set([
   'problem.viewGeneralDescription',
   'problem.viewGeneralTutorial',
   'problem.packages',
+  'problem.cautions',
+  'problem.stresses',
+  'problem.invocations',
+  'problem.accesses',
+  'problem.issues',
+  'problem.note',
+  'problem.saveNote', // sets the same value
+  'problem.invocation',
   'problem.package',
   'contest.problems',
   // uploads that replace the same named item
@@ -150,6 +171,7 @@ const RETRYABLE_METHODS: ReadonlySet<string> = new Set([
   'problem.saveFile',
   'problem.saveSolution',
   'problem.saveScript',
+  'problem.clearScript',
   'problem.saveTest', // fixed test index
   'problem.setTestGroup',
   'problem.saveTestGroup',
@@ -159,8 +181,31 @@ const RETRYABLE_METHODS: ReadonlySet<string> = new Set([
   'problem.updateInfo',
   'problem.enableGroups',
   'problem.enablePoints',
+  'problem.enableTreatPointsFromCheckerAsPercent',
+  'problem.materials',
+  'problem.setMaterial',
   'problem.editSolutionExtraTags', // sets or removes an explicit tag
 ]);
+
+/** `stressIndices` as a comma list; an empty list is refused so it can never mean "all". */
+function stressIndicesParam(indices?: number[]): { stressIndices?: string } {
+  if (indices === undefined) return {};
+  if (
+    indices.length === 0 ||
+    new Set(indices).size !== indices.length ||
+    !indices.every(i => Number.isInteger(i) && i >= 1 && i <= 1000)
+  )
+    throw new PolymanError(
+      'stressIndices must be distinct integers from 1 to 1000',
+      2
+    );
+  return { stressIndices: indices.join(',') };
+}
+
+/** Polygon's two PIN failures: missing or wrong PIN, and the hour-long lockout. */
+const PIN_ERROR = /Pin is incorrect|Too many incorrect pin attempts/i;
+
+const REQUEST_TIMEOUT_MS = 5 * 60 * 1000;
 
 /** Matches the start of an HTML error page (gateway timeouts, 502 pages). */
 const HTML_PAGE = /^\s*<(?:!doctype\s+html|html)\b/i;
@@ -205,7 +250,27 @@ function parseFailedBody(text: string): { comment?: string } | undefined {
 
 /** Outcome of one HTTP attempt against Polygon. @internal */
 type Attempt =
-  { ok: true; value: unknown } | { ok: false; retry: boolean; error: Error };
+  | { ok: true; value: unknown }
+  | { ok: false; retry: boolean; error: Error; retryAfterMs?: number };
+
+/** Only response metadata is shown: HTML can echo credentials or private source. */
+function responseDescription(response: Response): string {
+  const type = response.headers?.get('content-type')?.split(';')[0].trim();
+  const mediaType =
+    type && /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/i.test(type)
+      ? `, ${type.slice(0, 80)}`
+      : '';
+  return `HTTP ${response.status ?? 'unknown'}${mediaType}`;
+}
+
+function retryAfterMs(response: Response): number | undefined {
+  const value = response.headers?.get('retry-after');
+  if (!value) return undefined;
+  const delay = /^\d+$/.test(value.trim())
+    ? Number(value) * 1000
+    : Date.parse(value) - Date.now();
+  return Number.isFinite(delay) ? Math.max(0, delay) : undefined;
+}
 
 /**
  * Comprehensive SDK for Codeforces Polygon API.
@@ -252,6 +317,10 @@ type Attempt =
 export class PolygonSDK {
   /** @internal */
   private apiKey: string;
+  /** Serialize calls, including retries, so uploads cannot burst concurrently. */
+  private requestQueue: Promise<void> = Promise.resolve();
+  /** Set by the first PIN rejection; every later request fails with it unsent. */
+  private pinRejection: PolymanError | undefined;
   /** @internal */
   private apiSecret: string;
   /** @internal */
@@ -287,7 +356,8 @@ export class PolygonSDK {
    */
   private generateSignature(
     methodName: string,
-    params: Record<string, string | number | boolean>
+    params: Record<string, string | number | boolean>,
+    time: number
   ): string {
     // Generate random 6-character string
     const rand = Math.random().toString(36).substring(2, 8);
@@ -296,7 +366,7 @@ export class PolygonSDK {
     const allParams: Record<string, string | number | boolean> = {
       ...params,
       apiKey: this.apiKey,
-      time: Math.floor(Date.now() / 1000),
+      time,
     };
 
     // Sort parameters lexicographically
@@ -332,12 +402,52 @@ export class PolygonSDK {
     params: Record<string, string | number | boolean> = {},
     returnRaw: boolean = false
   ): Promise<T> {
+    const previous = this.requestQueue;
+    let release!: () => void;
+    this.requestQueue = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    await previous;
+    try {
+      if (this.pinRejection) throw this.pinRejection;
+      return await this.requestWithRetry<T>(methodName, params, returnRaw);
+    } catch (error) {
+      // Polygon counts every wrong PIN, and 20 in an hour lock the whole PIN
+      // code for the user. polyman sends a PIN only when a caller passes one,
+      // so stop at the first rejection instead of repeating it on every call.
+      const message = error instanceof Error ? error.message : String(error);
+      if (params['pin'] || !PIN_ERROR.test(message)) throw error;
+      this.pinRejection ??= new PolymanError(
+        "Polygon rejected this problem's PIN code, and polyman cannot send one yet",
+        3,
+        "Every further call would count toward Polygon's lockout after 20 wrong PINs, so polyman stopped. Work on this problem in the Polygon web interface, or remove its PIN there.",
+        { cause: error }
+      );
+      throw this.pinRejection;
+    } finally {
+      release();
+    }
+  }
+
+  private async requestWithRetry<T>(
+    methodName: string,
+    params: Record<string, string | number | boolean>,
+    returnRaw: boolean
+  ): Promise<T> {
     const mayRetry =
       RETRYABLE_METHODS.has(methodName) && params['checkExisting'] !== true;
-
     let outcome = await this.attempt(methodName, params, returnRaw);
-    if (!outcome.ok && outcome.retry && mayRetry) {
-      await new Promise<void>(resolve => setTimeout(resolve, RETRY_DELAY_MS));
+    for (
+      let attempt = 1;
+      attempt < MAX_ATTEMPTS && !outcome.ok && outcome.retry && mayRetry;
+      attempt++
+    ) {
+      const delay = Math.max(
+        RETRY_DELAY_MS * 2 ** (attempt - 1),
+        outcome.retryAfterMs ?? 0
+      );
+      if (delay > MAX_RETRY_AFTER_MS) break;
+      await new Promise<void>(resolve => setTimeout(resolve, delay));
       outcome = await this.attempt(methodName, params, returnRaw);
     }
     if (!outcome.ok) {
@@ -360,8 +470,8 @@ export class PolygonSDK {
   /**
    * Sends one signed request and classifies the result. A fresh signature is
    * built on every attempt. `retry` is true only for transient failures:
-   * network errors, HTTP 5xx, and an HTML page or unreadable body that did
-   * not come with a 4xx status.
+   * network errors, HTTP 429/5xx, and an HTML page or unreadable body that did
+   * not come with a permanent 4xx status.
    *
    * @internal
    */
@@ -371,7 +481,7 @@ export class PolygonSDK {
     returnRaw: boolean
   ): Promise<Attempt> {
     const time = Math.floor(Date.now() / 1000);
-    const apiSig = this.generateSignature(methodName, params);
+    const apiSig = this.generateSignature(methodName, params, time);
 
     // Convert all params to strings for URLSearchParams
     const stringParams: Record<string, string> = {};
@@ -396,6 +506,8 @@ export class PolygonSDK {
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
         },
+        // renderStatements can take up to 4 minutes; never hang the queue.
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
@@ -405,6 +517,18 @@ export class PolygonSDK {
         error: polygonError(
           `Polygon request ${methodName} failed: ${reason}`,
           err
+        ),
+      };
+    }
+
+    if (response.status === 429) {
+      const delay = retryAfterMs(response);
+      return {
+        ok: false,
+        retry: true,
+        ...(delay === undefined ? {} : { retryAfterMs: delay }),
+        error: polygonError(
+          `Polygon request ${methodName} rate limited (${responseDescription(response)})${delay === undefined ? '' : `; Retry-After ${Math.ceil(delay / 1000)}s`}`
         ),
       };
     }
@@ -422,7 +546,7 @@ export class PolygonSDK {
         ok: false,
         retry: true,
         error: polygonError(
-          `Polygon request ${methodName} failed: HTTP ${response.status}`
+          `Polygon request ${methodName} failed: ${responseDescription(response)}`
         ),
       };
     }
@@ -438,7 +562,7 @@ export class PolygonSDK {
           ok: false,
           retry: !isClientError,
           error: polygonError(
-            `Polygon request ${methodName} failed: could not read the response body`,
+            `Polygon request ${methodName} failed: could not read the response body (${responseDescription(response)})`,
             err
           ),
         };
@@ -448,7 +572,7 @@ export class PolygonSDK {
           ok: false,
           retry: !isClientError,
           error: polygonError(
-            `Polygon request ${methodName} returned an HTML page instead of the file`
+            `Polygon request ${methodName} returned an HTML page instead of the file (${responseDescription(response)})`
           ),
         };
       }
@@ -472,7 +596,7 @@ export class PolygonSDK {
         ok: false,
         retry: !isClientError,
         error: polygonError(
-          `Polygon request ${methodName} did not return JSON (HTML page or unreadable body)`,
+          `Polygon request ${methodName} did not return JSON (HTML page or unreadable body; ${responseDescription(response)})`,
           err
         ),
       };
@@ -605,6 +729,29 @@ export class PolygonSDK {
     };
     if (pin) params['pin'] = pin;
     await this.request('problem.updateInfo', params);
+  }
+
+  async enableTreatPointsFromCheckerAsPercent(
+    problemId: number,
+    enable: boolean
+  ): Promise<void> {
+    await this.request('problem.enableTreatPointsFromCheckerAsPercent', {
+      problemId,
+      enable,
+    });
+  }
+
+  async getMaterials(problemId: number): Promise<Material[]> {
+    return this.request<Material[]>('problem.materials', { problemId });
+  }
+
+  async setMaterial(problemId: number, material: Material): Promise<void> {
+    await this.request('problem.setMaterial', {
+      problemId,
+      name: material.name,
+      publishStrategy: material.publishStrategy,
+      items: JSON.stringify(material.items),
+    });
   }
 
   /**
@@ -745,6 +892,320 @@ export class PolygonSDK {
     };
     if (pin) params['pin'] = pin;
     await this.request('problem.saveStatement', params);
+  }
+
+  /** Warnings and package-readiness issues for the working copy (needs READ access). */
+  async getCautions(problemId: number, pin?: string): Promise<ProblemCautions> {
+    return this.request<ProblemCautions>('problem.cautions', {
+      problemId,
+      ...(pin && { pin }),
+    });
+  }
+
+  /** Direct access entries (users and `@groups`); needs effective WRITE or OWNER. */
+  async getAccesses(problemId: number, pin?: string): Promise<ProblemAccess[]> {
+    return this.request<ProblemAccess[]>('problem.accesses', {
+      problemId,
+      ...(pin && { pin }),
+    });
+  }
+
+  /**
+   * Sets one user's direct access; takes effect at once and emails the user.
+   * Not in the retry list: a change can remove the caller's own access, after
+   * which the same call can no longer be repeated. Needs direct WRITE or OWNER,
+   * which group access does not give.
+   */
+  async setAccess(
+    problemId: number,
+    login: string,
+    accessType: 'READ' | 'WRITE' | 'NONE',
+    pin?: string
+  ): Promise<void> {
+    await this.request('problem.setAccess', {
+      problemId,
+      login,
+      accessType,
+      ...(pin && { pin }),
+    });
+  }
+
+  /** All issues with their comments, newest change first. Available to translators. */
+  async getIssues(problemId: number, pin?: string): Promise<Issue[]> {
+    return this.request<Issue[]>('problem.issues', {
+      problemId,
+      ...(pin && { pin }),
+    });
+  }
+
+  /**
+   * Creates an issue and notifies people by email. Not retryable: after a lost
+   * response read `getIssues` before trying again, or the issue is duplicated.
+   */
+  async addIssue(
+    problemId: number,
+    issue: { type: IssueType; content: string; assignee?: string },
+    pin?: string
+  ): Promise<Issue> {
+    return this.request<Issue>('problem.addIssue', {
+      problemId,
+      ...issue,
+      ...(pin && { pin }),
+    });
+  }
+
+  /**
+   * Changes an issue and/or adds a comment; every success adds a history
+   * entry and sends emails. Not retryable, for the same reason as `addIssue`.
+   * It needs a non-blank comment or at least one change.
+   */
+  async updateIssue(
+    problemId: number,
+    issueId: number,
+    update: IssueUpdate,
+    pin?: string
+  ): Promise<Issue> {
+    if (
+      !update.comment?.trim() &&
+      update.status === undefined &&
+      update.type === undefined &&
+      update.assignee === undefined
+    )
+      throw new PolymanError(
+        'An issue update needs a comment or at least one change',
+        2
+      );
+    return this.request<Issue>('problem.updateIssue', {
+      problemId,
+      issueId,
+      ...update,
+      ...(pin && { pin }),
+    });
+  }
+
+  /** The problem-level note ("" when none). It is not the statement notes. */
+  async getNote(problemId: number, pin?: string): Promise<string> {
+    return this.request<string>('problem.note', {
+      problemId,
+      ...(pin && { pin }),
+    });
+  }
+
+  /** Saves the note immediately (up to 50 characters; "" clears it). Needs WRITE. */
+  async saveNote(problemId: number, note: string, pin?: string): Promise<void> {
+    await this.request('problem.saveNote', {
+      problemId,
+      note,
+      ...(pin && { pin }),
+    });
+  }
+
+  /**
+   * Renders statements and tutorials of the working copy. Can take minutes
+   * (4 at most); a failed HTML or PDF render is reported inside the result.
+   */
+  async renderStatements(
+    problemId: number,
+    includeContent = false,
+    pin?: string
+  ): Promise<RenderStatements> {
+    return this.request<RenderStatements>('problem.renderStatements', {
+      problemId,
+      ...(includeContent && { includeContent }),
+      ...(pin && { pin }),
+    });
+  }
+
+  /** Invocations of the working copy, newest first; `packageId` limits to that package's verification. */
+  async getInvocations(
+    problemId: number,
+    packageId?: number,
+    pin?: string
+  ): Promise<Invocation[]> {
+    return this.request<Invocation[]>('problem.invocations', {
+      problemId,
+      ...(packageId !== undefined && { packageId }),
+      ...(pin && { pin }),
+    });
+  }
+
+  /** Stored runs of one invocation; read again later if it is not FINISHED. */
+  async getInvocation(
+    problemId: number,
+    invocationId: number,
+    pin?: string
+  ): Promise<InvocationDetails> {
+    return this.request<InvocationDetails>('problem.invocation', {
+      problemId,
+      invocationId,
+      ...(pin && { pin }),
+    });
+  }
+
+  /**
+   * Stress API. Only the read is retryable: the writes are not transactional,
+   * so after a lost response check `getStresses` (and `getTests` after
+   * `addStressCountertest`) before trying again.
+   */
+  async getStresses(
+    problemId: number,
+    stressIndex?: number,
+    pin?: string
+  ): Promise<Stress[]> {
+    return this.request<Stress[]>('problem.stresses', {
+      problemId,
+      ...(stressIndex !== undefined && { stressIndex }),
+      ...(pin && { pin }),
+    });
+  }
+
+  /** Creates (no stressIndex) or updates a stress. Returns it without `run`. */
+  async saveStress(
+    problemId: number,
+    options: SaveStressOptions,
+    pin?: string
+  ): Promise<Stress> {
+    const { solutionNames, ...rest } = options;
+    return this.request<Stress>('problem.saveStress', {
+      problemId,
+      ...rest,
+      ...(solutionNames && { solutionNames: solutionNames.join(',') }),
+      ...(pin && { pin }),
+    });
+  }
+
+  async deleteStress(
+    problemId: number,
+    stressIndex: number,
+    pin?: string
+  ): Promise<void> {
+    await this.request('problem.deleteStress', {
+      problemId,
+      stressIndex,
+      ...(pin && { pin }),
+    });
+  }
+
+  /** Starts stresses asynchronously; all of them when no indices are given. Poll `getStresses`. */
+  async runStresses(
+    problemId: number,
+    stressIndices?: number[],
+    pin?: string
+  ): Promise<void> {
+    await this.request('problem.runStresses', {
+      problemId,
+      ...stressIndicesParam(stressIndices),
+      ...(pin && { pin }),
+    });
+  }
+
+  /** Cancels pending or running stresses; all of them when no indices are given. */
+  async cancelStresses(
+    problemId: number,
+    stressIndices?: number[],
+    pin?: string
+  ): Promise<void> {
+    await this.request('problem.cancelStresses', {
+      problemId,
+      ...stressIndicesParam(stressIndices),
+      ...(pin && { pin }),
+    });
+  }
+
+  /** Adds the countertest of a stress's latest finished run to an existing testset. */
+  async addStressCountertest(
+    problemId: number,
+    stressIndex: number,
+    testset: string,
+    pin?: string
+  ): Promise<Test> {
+    return this.request<Test>('problem.addStressCountertest', {
+      problemId,
+      stressIndex,
+      testset,
+      ...(pin && { pin }),
+    });
+  }
+
+  /** Delete only the exact language requested; callers check existence first. */
+  async deleteStatement(
+    problemId: number,
+    lang: string,
+    pin?: string
+  ): Promise<void> {
+    const params: Record<string, string | number | boolean> = {
+      problemId,
+      lang,
+    };
+    if (pin) params['pin'] = pin;
+    await this.request('problem.deleteStatement', params);
+  }
+
+  /**
+   * Deletes by exact, case-sensitive name. None of these deletes is in
+   * RETRYABLE_METHODS: after a lost response, re-list before trying again.
+   */
+  async deleteSolution(
+    problemId: number,
+    name: string,
+    pin?: string
+  ): Promise<void> {
+    await this.request('problem.deleteSolution', {
+      problemId,
+      name,
+      ...(pin && { pin }),
+    });
+  }
+
+  /** `type` is resource, source or aux; Polygon refuses olymp.sty, problem.tex, statements.ftl and generators still in use. */
+  async deleteFile(
+    problemId: number,
+    type: 'resource' | 'source' | 'aux',
+    name: string,
+    pin?: string
+  ): Promise<void> {
+    await this.request('problem.deleteFile', {
+      problemId,
+      type,
+      name,
+      ...(pin && { pin }),
+    });
+  }
+
+  async deleteValidatorTest(
+    problemId: number,
+    testIndex: number,
+    pin?: string
+  ): Promise<void> {
+    await this.request('problem.deleteValidatorTest', {
+      problemId,
+      testIndex,
+      ...(pin && { pin }),
+    });
+  }
+
+  async deleteCheckerTest(
+    problemId: number,
+    testIndex: number,
+    pin?: string
+  ): Promise<void> {
+    await this.request('problem.deleteCheckerTest', {
+      problemId,
+      testIndex,
+      ...(pin && { pin }),
+    });
+  }
+
+  async deleteStatementResource(
+    problemId: number,
+    name: string,
+    pin?: string
+  ): Promise<void> {
+    await this.request('problem.deleteStatementResource', {
+      problemId,
+      name,
+      ...(pin && { pin }),
+    });
   }
 
   /**
@@ -1443,6 +1904,11 @@ export class PolygonSDK {
     source: string,
     pin?: string
   ): Promise<void> {
+    if (!source.trim())
+      throw new PolymanError(
+        'Generator script is empty; use clearScript to remove it',
+        2
+      );
     const params: Record<string, string | number | boolean> = {
       problemId,
       testset,
@@ -1450,6 +1916,19 @@ export class PolygonSDK {
     };
     if (pin) params['pin'] = pin;
     await this.request('problem.saveScript', params);
+  }
+
+  /** Polygon rejects an empty saveScript source; clearing is a separate API call. */
+  async clearScript(
+    problemId: number,
+    testset: string,
+    pin?: string
+  ): Promise<void> {
+    await this.request('problem.clearScript', {
+      problemId,
+      testset,
+      ...(pin ? { pin } : {}),
+    });
   }
 
   // ==================== Tests Methods ====================
@@ -1488,6 +1967,31 @@ export class PolygonSDK {
     if (noInputs !== undefined) params['noInputs'] = noInputs;
     if (pin) params['pin'] = pin;
     return this.request<Test[]>('problem.tests', params);
+  }
+
+  /** Delete a previously inspected set of tests. Never retried automatically:
+   * a lost response can mean that some or all deletions already happened. */
+  async deleteTests(
+    problemId: number,
+    testset: string,
+    testIndices: number[],
+    pin?: string
+  ): Promise<void> {
+    if (
+      !testIndices.length ||
+      testIndices.some(index => !Number.isSafeInteger(index) || index < 1) ||
+      new Set(testIndices).size !== testIndices.length
+    )
+      throw new PolymanError(
+        'Test deletion requires distinct positive integer indices',
+        2
+      );
+    await this.request('problem.deleteTest', {
+      problemId,
+      testset,
+      testIndices: testIndices.join(','),
+      ...(pin ? { pin } : {}),
+    });
   }
 
   /**

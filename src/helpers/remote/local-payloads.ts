@@ -21,6 +21,7 @@ import { insideProblem } from '../utils';
 import { readScriptText, toPolygonScript } from '../script-parser';
 import { renamePublicClass } from '../java-class';
 import { normalizeLineEndingsFromSystemToRemote } from './utils';
+import { testTextToRemote } from './test-text';
 
 /**
  * One source file as Polygon would receive it.
@@ -179,7 +180,7 @@ export function readManualTestPayload(
   if (!fs.existsSync(filePath)) {
     throw new Error(`Manual test file not found: ${manual.input}`);
   }
-  return readNormalizedFile(filePath);
+  return testTextToRemote(fs.readFileSync(filePath, 'utf-8'));
 }
 
 /**

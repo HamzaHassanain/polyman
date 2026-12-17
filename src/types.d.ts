@@ -51,6 +51,31 @@ interface ProblemInfo {
   interactive: boolean;
   timeLimit: number;
   memoryLimit: number;
+  runTwice?: boolean;
+  interactiveSecondRun?: boolean;
+  skipDuplicatedTestsValidation?: boolean;
+  wellFormed?: boolean;
+  useInteractionLogInExampleTests?: boolean;
+}
+
+interface Material {
+  name: string;
+  publishStrategy: 'NONE' | 'WITH_TUTORIAL' | 'WITH_STATEMENT';
+  items: (
+    | {
+        type: 'RESOURCE_FILES' | 'SOURCE_FILES' | 'AUX_FILES' | 'SOLUTIONS';
+        names: string[];
+      }
+    | {
+        type: 'TEST_INPUTS' | 'TEST_ANSWERS';
+        tests: {
+          testset: string;
+          index?: number;
+          all?: boolean;
+          asInput?: boolean;
+        }[];
+      }
+  )[];
 }
 
 // ==================== Statements ====================
@@ -78,6 +103,8 @@ interface Statement {
   interaction?: string;
   notes?: string;
   tutorial?: string;
+  showInReview?: boolean;
+  showCautionsAndGrammaticalFixes?: boolean;
 }
 
 /**
@@ -103,6 +130,9 @@ interface StatementConfig {
   interaction?: string;
   notes?: string;
   tutorial?: string;
+  // Polygon statement flags; sent as-is when set.
+  showInReview?: boolean;
+  showCautionsAndGrammaticalFixes?: boolean;
 }
 
 // ==================== Files ====================
@@ -230,6 +260,226 @@ interface Solution {
   tag: SolutionTag;
 }
 
+// ==================== Access, notes and rendering ====================
+
+/** A direct access entry; `login` is a user, or a group prefixed with `@`. */
+interface ProblemAccess {
+  login: string;
+  accessType: 'READ' | 'WRITE' | 'OWNER';
+}
+
+interface RenderResult {
+  status: 'OK' | 'FAILED';
+  sha256?: string;
+  sizeBytes?: number;
+  contentBase64?: string;
+  message?: string;
+}
+
+interface RenderedStatement {
+  language: string;
+  html: RenderResult;
+  pdf: RenderResult;
+}
+
+interface RenderStatements {
+  revision: number;
+  renderingTimeSeconds: number;
+  statements: RenderedStatement[];
+  tutorials: RenderedStatement[];
+}
+
+// ==================== Issues ====================
+
+type IssueType = 'DISCUSSION' | 'ENHANCEMENT' | 'BUG';
+type IssueStatus = 'OPENED' | 'REOPENED' | 'CLOSED';
+
+interface IssueComment {
+  author: string;
+  html: string;
+  creationTimeSeconds: number;
+  status?: IssueStatus;
+  type?: IssueType;
+  assignee?: string;
+}
+
+/** `html` is the sanitized HTML Polygon stores; the original Markdown is not kept. */
+interface Issue {
+  id: number;
+  type: IssueType;
+  status: IssueStatus;
+  author: string;
+  assignee?: string;
+  html: string;
+  creationTimeSeconds: number;
+  modificationTimeSeconds: number;
+  comments: IssueComment[];
+}
+
+/** Fields of `problem.updateIssue`; an empty `assignee` removes the assignee. */
+interface IssueUpdate {
+  comment?: string;
+  status?: 'CLOSED' | 'REOPENED';
+  type?: IssueType;
+  assignee?: string;
+}
+
+// ==================== Invocations ====================
+
+/** Runs of solutions on tests of a testset (Invocations page or package verification). */
+interface Invocation {
+  id: number;
+  description: string;
+  testset: string;
+  status: 'PENDING' | 'RUNNING' | 'FINISHED' | 'ABORTED';
+  creationTimeSeconds: number;
+  packageId?: number;
+  violateTag: boolean;
+  solutions: string[];
+  tests: number[];
+}
+
+/** NO = waiting, TS = being tested, RJ = skipped or rejected. */
+type InvocationVerdict =
+  | 'OK'
+  | 'WA'
+  | 'PE'
+  | 'TL'
+  | 'ML'
+  | 'IL'
+  | 'RE'
+  | 'CE'
+  | 'FL'
+  | 'RJ'
+  | 'NO'
+  | 'TS';
+
+interface InvocationRun {
+  id: number;
+  solution?: string;
+  test: number;
+  verdict: InvocationVerdict;
+  timeMillis?: number;
+  memoryBytes?: number;
+  points?: number;
+  comment?: string;
+  violateTag: boolean;
+}
+
+interface InvocationSolutionTags {
+  name: string;
+  tag?: string;
+  testsetTags?: Record<string, string>;
+  groupTags?: Record<string, string>;
+}
+
+/** Result of `problem.invocation`. Complete only when `invocation.status` is FINISHED and every solution/test pair has a run. */
+interface InvocationDetails {
+  invocation: Invocation;
+  solutionTags?: InvocationSolutionTags[];
+  runs: InvocationRun[];
+}
+
+// ==================== Stress ====================
+
+type StressSolutionVerdict =
+  | 'WRONG_ANSWER'
+  | 'PRESENTATION_ERROR'
+  | 'TIME_LIMIT_EXCEEDED'
+  | 'MEMORY_LIMIT_EXCEEDED'
+  | 'IDLENESS_LIMIT_EXCEEDED'
+  | 'RUNTIME_ERROR'
+  | 'FAILED'
+  | 'CRASHED'
+  | 'TIME_LIMIT_EXCEEDED_OR_ACCEPTED'
+  | 'TIME_LIMIT_EXCEEDED_OR_MEMORY_LIMIT_EXCEEDED';
+
+interface StressSolutionReport {
+  solutionName: string;
+  verdict: StressSolutionVerdict;
+  consumedTime: number; // ms
+  consumedMemory: number; // bytes
+  output?: string;
+  outputTruncated?: boolean;
+  answer?: string;
+  answerTruncated?: boolean;
+  comment?: string;
+}
+
+interface StressCountertest {
+  scriptLine: string;
+  input?: string;
+  inputTruncated?: boolean;
+  reports: StressSolutionReport[];
+}
+
+/** Latest run of a stress. Use `countertest`, not `verdict`, to see if a failing test was found. */
+interface StressRun {
+  status: 'PENDING' | 'RUNNING' | 'FINISHED';
+  verdict?: 'OK' | 'FAILED' | 'CRASHED';
+  comment?: string;
+  judgedTestCount?: number;
+  maxConsumedTime?: number; // ms
+  maxConsumedMemory?: number; // bytes
+  countertest?: StressCountertest;
+}
+
+interface Stress {
+  index: number;
+  scriptPattern: string;
+  solutionNames: string[];
+  timeLimit: number; // ms
+  memoryLimit: number; // MB
+  totalTimeLimit: number; // ms
+  testset?: string;
+  group?: string;
+  ignoreValidators: boolean;
+  description: string;
+  run?: StressRun;
+}
+
+/** Parameters of `problem.saveStress`; scriptPattern and solutionNames are required on creation. */
+interface SaveStressOptions {
+  stressIndex?: number;
+  scriptPattern?: string;
+  solutionNames?: string[];
+  timeLimit?: number;
+  memoryLimit?: number;
+  totalTimeLimit?: 5000 | 15000 | 30000 | 60000 | 90000 | 120000;
+  testset?: string;
+  group?: string;
+  ignoreValidators?: boolean;
+  description?: string;
+}
+
+// ==================== Cautions ====================
+
+/** One item from `problem.cautions`; `type` is an open set (NO_TAGS, ...). */
+interface Caution {
+  type: string;
+  severity: 'SOFT' | 'HARD';
+  category: 'COMMON' | 'STATEMENT' | 'STRUCTURE' | 'ISSUES';
+  message: string;
+  parameters: string[];
+}
+
+/** Package validation issue from `problem.cautions`; it has no severity. */
+interface PackageReadinessIssue {
+  type: string;
+  reason?: string;
+  message: string;
+}
+
+/** Result of `problem.cautions`; every list is always present. */
+interface ProblemCautions {
+  common: Caution[];
+  statement: Caution[];
+  structure: Caution[];
+  issues: Caution[];
+  packageReadinessIssues: PackageReadinessIssue[];
+  latestPackageWarnings: string[];
+}
+
 // ==================== Tests ====================
 
 /**
@@ -251,6 +501,8 @@ interface Test {
   index: number;
   manual: boolean;
   input?: string;
+  // Exact input bytes; `input` is a lossy UTF-8 view.
+  inputBase64?: string;
   description?: string;
   useInStatements: boolean;
   scriptLine?: string;
@@ -258,6 +510,7 @@ interface Test {
   points?: number;
   inputForStatement?: string;
   outputForStatement?: string;
+  interactionLogForStatement?: string;
   verifyInputOutputForStatements?: boolean;
 }
 
@@ -371,6 +624,18 @@ interface Package {
 
 // ==================== Configuration File ====================
 
+type TaskType =
+  'standard' | 'function' | 'interactive' | 'communication' | 'output-only';
+
+interface LocalGrader {
+  sources: string[];
+  includeDirectories?: string[];
+}
+
+interface LocalCommunication {
+  phases: { args: string[] }[];
+}
+
 /**
  * Optional per-language scaling of the declared `timeLimit`, applied to local
  * runs only (`run`, `verify`, `test`). Polygon does not scale time limits, so
@@ -438,6 +703,17 @@ interface ConfigFile {
   inputFile: string;
   outputFile: string;
   interactive: boolean;
+  // Explicitly permit repeated inputs (for small input domains or repeated trials).
+  skipDuplicatedTestsValidation?: boolean;
+  // Polygon problem flags; sent as-is when set.
+  wellFormed?: boolean;
+  useInteractionLogInExampleTests?: boolean;
+
+  // Optional local task execution mode; legacy interactive=true is honored.
+  taskType?: TaskType;
+  grader?: LocalGrader;
+  interactor?: LocalGenerator;
+  communication?: LocalCommunication;
 
   // Local compilation: value for g++ `-std=` (e.g. 'c++17', 'c++20', 'c++23')
   cppStandard?: string;
@@ -446,6 +722,9 @@ interface ConfigFile {
   tags?: string[];
   description?: string;
   tutorial?: string;
+
+  // Local release archive selection; defaults to nonstandard task modes.
+  attachmentsRequired?: boolean;
 
   // Statements
   statements: {
@@ -459,10 +738,10 @@ interface ConfigFile {
   generators?: LocalGenerator[];
 
   // Checker
-  checker: LocalChecker;
+  checker?: LocalChecker;
 
   // Validator
-  validator: LocalValidator;
+  validator?: LocalValidator;
 
   // Testsets
   testsets?: LocalTestset[];
@@ -548,6 +827,8 @@ interface LocalGenerator {
  * @property {TestlibSourceType} [sourceType] - C++ compiler version (checkers must use testlib.h)
  */
 interface LocalChecker {
+  // False for self-contained judges that need no reference answer.
+  needsAnswer?: boolean;
   name: string;
   source: string;
   isStandard?: boolean;
@@ -618,6 +899,11 @@ interface LocalManualTest {
   group?: string;
   points?: number;
   useInStatements?: boolean;
+  // Interaction log text shown in the statement (interactive problems).
+  interactionLogForStatements?: string;
+  // Example input/output shown in the statement; may use \multitest/\testcase markup.
+  inputForStatements?: string;
+  outputForStatements?: string;
 }
 
 /**
@@ -727,7 +1013,7 @@ interface LocalTestset {
  * @property {number} [testPoints] - Points assigned to the test
  * @property {string} [testDescription] - Description of the test
  * @property {boolean} [testUseInStatements] - Whether to use test in statements
- * @property {string} [testInputForStatements] - Input to show in statements
+ * @property {string} [testInputForStatements] - Input to show in statements (may use \multitest/\testcase markup)
  * @property {string} [testOutputForStatements] - Output to show in statements
  * @property {boolean} [verifyInputOutputForStatements] - Verify I/O for statements
  * @example
@@ -752,6 +1038,7 @@ interface TestOptions {
   testInputForStatements?: string;
   testOutputForStatements?: string;
   verifyInputOutputForStatements?: boolean;
+  testInteractionLogForStatements?: string;
 }
 
 /**
@@ -764,6 +1051,9 @@ interface TestOptions {
  */
 interface LocalTestGroup {
   name: string;
+  // Local scoring: scale the minimum test fraction or require all accepted.
+  points?: number;
+  scoring?: 'minimum' | 'all-or-nothing';
   pointsPolicy?: PointsPolicy;
   feedbackPolicy?: FeedbackPolicy;
   dependencies?: string[];
@@ -795,7 +1085,7 @@ interface VerdictTracker {
  * after the checker has judged its output).
  * @typedef TestVerdict
  */
-type TestVerdict = 'OK' | 'WA' | 'PE' | 'TLE' | 'MLE' | 'RTE';
+type TestVerdict = 'OK' | 'WA' | 'PE' | 'TLE' | 'MLE' | 'RTE' | 'PARTIAL';
 
 /**
  * One executed test inside a JSON report.
@@ -816,6 +1106,8 @@ interface TestResult {
   timeMs: number;
   message: string;
   solution?: string;
+  score?: number;
+  maxScore?: number;
 }
 
 /**
@@ -840,6 +1132,8 @@ interface SolutionResult {
   matchesTag: boolean;
   reason: string;
   tests: TestResult[];
+  score?: number;
+  maxScore?: number;
 }
 
 /**
@@ -857,6 +1151,7 @@ interface ReportBase {
  * @interface RunReport
  */
 interface RunReport extends ReportBase {
+  scores?: { solution: string; score: number; maxScore: number }[];
   command: 'run';
   solution: string;
   tag: SolutionTag | null;
@@ -1073,6 +1368,85 @@ interface RemoteReport extends ReportBase {
   warnings: string[];
 }
 
+interface RemotePushOptions {
+  batchSize?: number;
+  force?: boolean;
+  attachments?: boolean;
+  all?: boolean;
+  solutions?: boolean;
+  checker?: boolean;
+  validator?: boolean;
+  generators?: boolean;
+  statements?: boolean;
+  tests?: boolean;
+  metadata?: boolean;
+  info?: boolean;
+  prune?: boolean;
+  yes?: boolean;
+  name?: string;
+  dryRun?: boolean;
+  json?: boolean;
+}
+
+interface ProblemsetReport extends ReportBase {
+  command: 'remote push' | 'remote commit' | 'remote package' | 'remote pull';
+  scope: 'problemset' | 'group';
+  path: string;
+  name: string;
+  exitCode: number;
+  durationMs: number;
+  errors: string[];
+  summary: { total: number; succeeded: number; failed: number };
+  problems: {
+    id: string;
+    name: string;
+    path: string;
+    ok: boolean;
+    problemId: number | null;
+    exitCode: number;
+    error?: string;
+    backupPath?: string;
+    downloadPath?: string;
+    packageId?: number;
+    packageState?: string;
+    report?: RemoteReport | DiffReport;
+  }[];
+}
+
+interface RemotePullOptions {
+  batchSize?: number;
+  all?: boolean;
+  solutions?: boolean;
+  checker?: boolean;
+  validator?: boolean;
+  generators?: boolean;
+  statements?: boolean;
+  tests?: string;
+  metadata?: boolean;
+  info?: boolean;
+  json?: boolean;
+}
+
+interface ProblemsetPullReport extends ProblemsetReport {
+  command: 'remote pull';
+  destination: string;
+}
+
+interface ProblemsetPushReport extends ProblemsetReport {
+  command: 'remote push';
+  dryRun: boolean;
+}
+
+interface ProblemsetCommitReport extends ProblemsetReport {
+  command: 'remote commit';
+  message: string;
+}
+
+interface ProblemsetPackageReport extends ProblemsetReport {
+  command: 'remote package';
+  packageType: string;
+}
+
 /**
  * How one component differs between the local problem folder and Polygon.
  * - `same`: what a push would send equals what is on Polygon.
@@ -1135,11 +1509,18 @@ type JsonReport =
   | SelfTestReport
   | SolutionTestReport
   | RemoteReport
+  | ProblemsetPullReport
+  | ProblemsetPushReport
+  | ProblemsetCommitReport
+  | ProblemsetPackageReport
   | DiffReport;
 
 // ==================== Exports ====================
 
 export {
+  TaskType,
+  LocalGrader,
+  LocalCommunication,
   // Access & Problems
   AccessType,
   Problem,
@@ -1219,3 +1600,36 @@ export {
 };
 
 export default ConfigFile;
+export type {
+  Issue,
+  IssueComment,
+  IssueStatus,
+  IssueType,
+  IssueUpdate,
+  ProblemAccess,
+  RenderResult,
+  RenderedStatement,
+  RenderStatements,
+  Invocation,
+  InvocationDetails,
+  InvocationRun,
+  InvocationSolutionTags,
+  InvocationVerdict,
+  Stress,
+  StressRun,
+  StressCountertest,
+  StressSolutionReport,
+  StressSolutionVerdict,
+  SaveStressOptions,
+  Caution,
+  PackageReadinessIssue,
+  ProblemCautions,
+  Material,
+  RemotePushOptions,
+  RemotePullOptions,
+  ProblemsetPullReport,
+  ProblemsetReport,
+  ProblemsetPushReport,
+  ProblemsetCommitReport,
+  ProblemsetPackageReport,
+};

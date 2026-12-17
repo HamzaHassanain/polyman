@@ -2,6 +2,10 @@
 
 The script lives at `generators/gen-script.txt` (or inline as `Config.json.testsets[].generatorScript.script`). Polygon parses the same format on its server, so it round-trips with `polyman remote pull / push`.
 
+## Polygon limits
+
+A generator call has at most 32 arguments, each at most 256 characters and 1024 in total. Arguments may use only letters, digits, space and `._/@+=:,-`. `polyman verify` and `remote push` reject a script that breaks these before Polygon does.
+
 ## Line shape
 
 Each non-comment line is:

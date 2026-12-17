@@ -67,7 +67,9 @@ function report(fields: Record<string, unknown>): Record<string, unknown> {
 }
 
 beforeEach(() => {
-  dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pm-cli-')));
+  dir = fs.realpathSync.native(
+    fs.mkdtempSync(path.join(os.tmpdir(), 'pm-cli-'))
+  );
   runner = new FakeRunner();
   progress = [];
   problemDirs = [];

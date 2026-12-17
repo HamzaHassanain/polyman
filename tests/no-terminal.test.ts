@@ -7,7 +7,13 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { spawnSync } from 'child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from 'fs';
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
 
@@ -52,6 +58,11 @@ beforeAll(() => {
   problem = join(work, 'prob');
   const created = polyman(['new', problem], work);
   expect(created.status).toBe(0);
+  // The pre-push verify gate needs testlib.h; downloading it needs the network.
+  copyFileSync(
+    join(ROOT, 'corpus', 'vendor', 'testlib.h'),
+    join(problem, 'testlib.h')
+  );
 }, TIMEOUT_MS);
 
 afterAll(() => {

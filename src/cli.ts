@@ -6,7 +6,9 @@
  * This is the main entry point when running polyman from the terminal.
  */
 
+import { clearLogs } from './helpers/clearlog';
 import './node-version-check';
+import { parseBatchSize } from './helpers/remote/batch';
 import { Argument, Command } from 'commander';
 import { readFileSync } from 'fs';
 import { join } from 'path';
@@ -30,6 +32,15 @@ import {
   remoteDiffAction,
   remoteViewProblemAction,
   remoteCommitProblemAction,
+  remoteStressAction,
+  remoteInvocationsAction,
+  remoteNoteAction,
+  remoteAccessAction,
+  remoteAccessesAction,
+  remoteRenderAction,
+  remoteIssuesAction,
+  type IssueOperation,
+  type StressOperation,
   remotePackageProblemAction,
   cacheStatusAction,
   cacheClearAction,
@@ -110,6 +121,26 @@ program
     createTemplateAction(directory, { json: options.json === true });
   });
 
+program
+  .command('clearlog [target]')
+  .description('Clear routine logs under a group, problemset or problem')
+  .option('--dry-run', 'Preview without deleting')
+  .option('--include-backups', 'Also clear every pull recovery copy')
+  .option('--json', 'Print a JSON report to stdout')
+  .action(
+    (
+      target: string | undefined,
+      options: { dryRun?: boolean; includeBackups?: boolean; json?: boolean }
+    ) => {
+      const report = clearLogs(target ?? '.', options);
+      if (options.json) console.log(JSON.stringify(report, null, 2));
+      else
+        console.log(
+          `Matched ${report.matchedFiles} log file(s); removed ${report.removedFiles}.`
+        );
+    }
+  );
+
 /**
  * Command: download-testlib
  * Downloads testlib.h from GitHub to the current directory.
@@ -120,13 +151,17 @@ program
  */
 program
   .command('download-testlib')
-  .description('Download testlib.h to the current directory')
+  .description('Download testlib.h or install local generator headers')
+  .option(
+    '--from <directory>',
+    'Copy local testlib.h and optional genlib.h offline'
+  )
   .option(
     '--json',
     'Print a JSON report to stdout (human output goes to stderr)'
   )
-  .action(async (options: { json?: boolean }) => {
-    await downloadTestlibAction({ json: options.json === true });
+  .action(async (options: { json?: boolean; from?: string }) => {
+    await downloadTestlibAction(options);
   });
 
 // ============================================================================
@@ -267,6 +302,9 @@ program
       }
 
       await generateTestsAction(target, modifier, {
+        ...(options.group && /^\d+$/.test(options.group)
+          ? { modifierKind: 'group' as const }
+          : {}),
         json: options.json === true,
       });
     }
@@ -328,6 +366,9 @@ program
       }
 
       await validateTestsAction(target, modifier, {
+        ...(options.group && /^\d+$/.test(options.group)
+          ? { modifierKind: 'group' as const }
+          : {}),
         json: options.json === true,
       });
     }
@@ -392,6 +433,9 @@ program
       }
 
       await runSolutionAction(solutionName, target, modifier, {
+        ...(options.group && /^\d+$/.test(options.group)
+          ? { modifierKind: 'group' as const }
+          : {}),
         json: options.json === true,
       });
     }
@@ -562,8 +606,15 @@ remote
  * polyman remote pull 123456 ./my-problem --all  # Pull everything (default)
  * */
 remote
-  .command('pull <problem-id> <directory>')
-  .description('Pull a problem from Polygon to local directory')
+  .command('pull <source> <directory>')
+  .option(
+    '--batch-size <int>',
+    'Maximum concurrent problem pulls (default: 1)',
+    parseBatchSize
+  )
+  .description(
+    'Pull a Polygon problem, local Problemset.json or Group.json registry to a directory'
+  )
   .option('-a, --all', 'Pull all components')
   .option('-s, --solutions', 'Pull solutions')
   .option('-c, --checker', 'Pull checker')
@@ -585,6 +636,7 @@ remote
       problemId: string,
       directory: string,
       options: {
+        batchSize?: number;
         all?: boolean;
         solutions?: boolean;
         checker?: boolean;
@@ -613,16 +665,41 @@ remote
  * */
 remote
   .command('push <directory>')
-  .description('Push local problem to Polygon')
-  .option('-a, --all', 'Push all components ')
+  .option(
+    '--batch-size <int>',
+    'Maximum concurrent problem pushes (default: 1)',
+    parseBatchSize
+  )
+  .description(
+    'Push a local problem or every entry in Problemset.json to Polygon'
+  )
+  .option(
+    '-a, --all',
+    'Push default components with manual tests (generators/attachments require explicit flags)'
+  )
+  .option(
+    '--attachments',
+    'Explicitly publish local public attachments/materials to Polygon'
+  )
+  .option(
+    '--force',
+    'Ignore successful-section upload cache and upload selected components again'
+  )
   .option('-s, --solutions', 'Push solutions')
   .option('-c, --checker', 'Push checker')
   .option('-v, --validator', 'Push validator')
-  .option('-g, --generators', 'Push generators')
+  .option(
+    '-g, --generators',
+    'Explicitly upload generators and use generation scripts with --tests/--all'
+  )
   .option('-S, --statements', 'Push statements')
   .option('-t, --tests', 'Push tests')
   .option('-m, --metadata', 'Push metadata (description and tags)')
   .option('-i, --info', 'Update problem info (time/memory limits)')
+  .option(
+    '--prune',
+    'With solutions: delete remote solutions missing from Config.json (destructive; skipped if any upload failed)'
+  )
   .option('-y, --yes', 'Create a new Polygon problem without confirmation')
   .option('-n, --name <name>', 'Name (slug) for a new Polygon problem')
   .option(
@@ -637,7 +714,10 @@ remote
     async (
       directory: string,
       options: {
+        batchSize?: number;
+        force?: boolean;
         all?: boolean;
+        attachments?: boolean;
         solutions?: boolean;
         checker?: boolean;
         validator?: boolean;
@@ -646,6 +726,7 @@ remote
         tests?: boolean;
         metadata?: boolean;
         info?: boolean;
+        prune?: boolean;
         yes?: boolean;
         name?: string;
         dryRun?: boolean;
@@ -693,24 +774,235 @@ remote
     await remoteViewProblemAction(problemId, { json: options.json === true });
   });
 
+const jsonOption = [
+  '--json',
+  'Print a JSON report to stdout (human output goes to stderr)',
+] as const;
+
 /**
- * Command: remote commit <problem-id> <message>
- * Commits changes to a problem on Polygon associated with the user's registered API key
- * @example
- * polyman remote commit 123456 "Updated test cases"
- * polyman remote commit ./my-problem "Fixed validator"
+ * Command: remote note <target>
+ * Prints the problem note, or saves it with --set / clears it with --clear.
+ * The note is saved at once; it is not part of the working copy.
  * */
 remote
-  .command('commit <problem-id> <message>')
-  .description('Commit changes to Polygon problem')
+  .command('note <target>')
+  .description('Show, set (--set) or clear (--clear) the problem note')
+  .option('--set <text>', 'Save this note (up to 50 characters)')
+  .option('--clear', 'Remove the note')
+  .option(...jsonOption)
+  .action(
+    async (
+      target: string,
+      options: { set?: string; clear?: boolean; json?: boolean }
+    ) => {
+      await remoteNoteAction(target, options);
+    }
+  );
+
+/**
+ * Command: remote issues <target> <operation> [issue-id]
+ * Problem issues. add and update send emails and are never retried.
+ * @example
+ * polyman remote issues ./p list
+ * polyman remote issues ./p add --type BUG --content "Sample 2 is wrong"
+ * polyman remote issues ./p update 7 --comment "Fixed" --status CLOSED
+ * */
+remote
+  .command('issues <target> <operation> [issue-id]')
+  .description('Problem issues: list | show <id> | add | update <id>')
+  .option('--type <type>', 'DISCUSSION, ENHANCEMENT or BUG')
+  .option('--content <markdown>', 'add: issue text, up to 16384 characters')
+  .option('--comment <markdown>', 'update: comment text')
+  .option('--status <status>', 'update: CLOSED or REOPENED')
+  .option(
+    '--assignee <login>',
+    'add/update: assignee ("" removes it on update)'
+  )
+  .option(...jsonOption)
+  .action(
+    async (
+      target: string,
+      operation: string,
+      id: string | undefined,
+      options: Parameters<typeof remoteIssuesAction>[3]
+    ) => {
+      if (!['list', 'show', 'add', 'update'].includes(operation))
+        throw new PolymanError(`Unknown issues operation: ${operation}`, 2);
+      await remoteIssuesAction(
+        target,
+        operation as IssueOperation,
+        id,
+        options
+      );
+    }
+  );
+
+/**
+ * Command: remote accesses <target>
+ * Lists the direct access entries of the problem (read-only).
+ * */
+remote
+  .command('accesses <target>')
+  .description('List who has direct access to the problem (read-only)')
+  .option(...jsonOption)
+  .action(async (target: string, options: { json?: boolean }) => {
+    await remoteAccessesAction(target, options);
+  });
+
+/**
+ * Command: remote access <target> <login> <READ|WRITE|NONE>
+ * Sets one user's direct access. Applied at once and never retried.
+ * */
+remote
+  .command('access <target> <login> <access>')
+  .description(
+    "Set a user's direct access (READ, WRITE or NONE); applied at once, emails the user"
+  )
+  .option('-y, --yes', 'Skip the confirmation prompt')
+  .option(
+    '--allow-lockout',
+    'With --yes, allow a change that lowers an existing access (could be your own)'
+  )
+  .option(...jsonOption)
+  .action(
+    async (
+      target: string,
+      login: string,
+      access: string,
+      options: { yes?: boolean; allowLockout?: boolean; json?: boolean }
+    ) => {
+      await remoteAccessAction(target, login, access, options);
+    }
+  );
+
+/**
+ * Command: remote render <target>
+ * Renders the working copy's statements on Polygon; exits 1 if a render fails.
+ * Can take up to 4 minutes.
+ * */
+remote
+  .command('render <target>')
+  .description('Render statements on Polygon and report HTML/PDF failures')
+  .option(...jsonOption)
+  .action(async (target: string, options: { json?: boolean }) => {
+    await remoteRenderAction(target, options);
+  });
+
+/**
+ * Command: remote invocations <target> [invocation-id]
+ * Reads stored invocation results of the working copy (read-only).
+ * @example
+ * polyman remote invocations ./my-problem
+ * polyman remote invocations ./my-problem --package 12
+ * polyman remote invocations ./my-problem 345
+ * */
+remote
+  .command('invocations <target> [invocation-id]')
+  .description('List invocations, or summarise one by id (read-only)')
+  .option(
+    '--package <id>',
+    "When listing: only this package's verification runs"
+  )
   .option(
     '--json',
     'Print a JSON report to stdout (human output goes to stderr)'
   )
   .action(
-    async (problemId: string, message: string, options: { json?: boolean }) => {
+    async (
+      target: string,
+      invocationId: string | undefined,
+      options: { package?: string; json?: boolean }
+    ) => {
+      await remoteInvocationsAction(target, invocationId, options);
+    }
+  );
+
+/**
+ * Command: remote stress <target> <operation>
+ * Manages Polygon stress tests on the working copy (commit to publish them).
+ * @example
+ * polyman remote stress ./my-problem list
+ * polyman remote stress ./my-problem save --pattern "gen 10 [5..100]" --solutions wa.cpp
+ * polyman remote stress ./my-problem run --indices 1 --wait
+ * polyman remote stress ./my-problem add-test --index 1 --testset tests
+ * */
+remote
+  .command('stress <target> <operation>')
+  .description(
+    'Manage Polygon stresses: list | save | delete | run | cancel | add-test'
+  )
+  .option(
+    '--index <n>',
+    'Stress index (save: update; delete, add-test: target)'
+  )
+  .option(
+    '--indices <list>',
+    'Comma-separated indices for run and cancel (default: all)'
+  )
+  .option('--pattern <script>', 'Generator pattern, e.g. "gen 10 [5..100]"')
+  .option('--solutions <list>', 'Comma-separated solution names to compare')
+  .option('--time-limit <ms>', 'Solution time limit, 250..15000')
+  .option('--memory-limit <mb>', 'Solution memory limit, 4..1024')
+  .option(
+    '--total-time <ms>',
+    'Run duration: 5000, 15000, 30000, 60000, 90000 or 120000'
+  )
+  .option(
+    '--testset <name>',
+    'Validator testset context; target testset for add-test'
+  )
+  .option('--group <name>', 'Validator group context')
+  .option('--description <text>', 'Stress description')
+  .option('--ignore-validators', 'Disable the problem and extra validators')
+  .option('--wait', 'With run: wait for the results (up to 10 minutes)')
+  .option(
+    '--json',
+    'Print a JSON report to stdout (human output goes to stderr)'
+  )
+  .action(
+    async (
+      target: string,
+      operation: string,
+      options: Parameters<typeof remoteStressAction>[2]
+    ) => {
+      if (
+        !['list', 'save', 'delete', 'run', 'cancel', 'add-test'].includes(
+          operation
+        )
+      )
+        throw new PolymanError(`Unknown stress operation: ${operation}`, 2);
+      await remoteStressAction(target, operation as StressOperation, options);
+    }
+  );
+
+/**
+ * Command: remote commit <target> <message>
+ * Commits changes to a problem on Polygon associated with the user's registered API key
+ * @example
+ * polyman remote commit 123456 "Updated test cases"
+ * polyman remote commit ./my-problem "Fixed validator"
+ * polyman remote commit ./my-problemset "Finalize all problems"
+ * */
+remote
+  .command('commit <target> <message>')
+  .description('Commit a Polygon problem or every member of a local problemset')
+  .option(
+    '--cautions',
+    'Print Polygon cautions before committing (advisory; never blocks the commit)'
+  )
+  .option(
+    '--json',
+    'Print a JSON report to stdout (human output goes to stderr)'
+  )
+  .action(
+    async (
+      problemId: string,
+      message: string,
+      options: { json?: boolean; cautions?: boolean }
+    ) => {
       await remoteCommitProblemAction(problemId, message, {
         json: options.json === true,
+        ...(options.cautions && { cautions: true }),
       });
     }
   );
@@ -724,7 +1016,9 @@ remote
  * */
 remote
   .command('package <problem-id> <type>')
-  .description('Build problem package on Polygon')
+  .description(
+    'Build verified Polygon packages; problemset builds run concurrently'
+  )
   .option(
     '--json',
     'Print a JSON report to stdout (human output goes to stderr)'
@@ -914,6 +1208,7 @@ void resolveTheme().then(async resolved => {
   theme = resolved;
   fmt.setTheme(resolved);
   await program.parseAsync(process.argv).catch((error: unknown) => {
+    fmt.setOutput('stderr');
     const message = error instanceof Error ? error.message : String(error);
     fmt.error(message);
     if (error instanceof PolymanError && error.hint) {

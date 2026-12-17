@@ -7,7 +7,7 @@
  *   - Callback-style completion (`onSuccess` / `onError` / `onTimeout` / `onMemoryExceeded`).
  */
 
-import { spawn } from 'child_process';
+import { spawnSync } from 'child_process';
 import os from 'os';
 import execa from 'execa';
 import { fmt } from './formatter';
@@ -32,6 +32,8 @@ export interface ExecutionResult {
   success: boolean;
   timedOut?: boolean;
   memoryExceeded?: boolean;
+  /** Interactive peer was forcibly killed after the other process failed. */
+  terminatedByPeer?: boolean;
 }
 
 /**
@@ -56,6 +58,13 @@ export interface ExecutionOptions {
   onTimeout?: (result: ExecutionResult) => void;
   onMemoryExceeded?: (result: ExecutionResult) => void;
   silent?: boolean;
+}
+
+export interface InteractiveExecutionResult {
+  solution: ExecutionResult;
+  judge: ExecutionResult;
+  timedOut: boolean;
+  stoppedBy?: 'solution' | 'judge';
 }
 
 const TIMEOUT_EXIT_CODE = 124;
@@ -198,6 +207,148 @@ export class CommandExecutor {
       return this.finalizeSuccess(result, options);
     }
     return this.finalizeError(result, options);
+  }
+
+  /** Runs an interactor and contestant with real, backpressured bidirectional pipes. */
+  async executeInteractive(
+    solutionCommand: string,
+    judgeCommand: string,
+    options: ExecutionOptions & {
+      judgeAccepted?: (result: ExecutionResult) => boolean;
+    }
+  ): Promise<InteractiveExecutionResult> {
+    const exitOrder: ('solution' | 'judge')[] = [];
+    const streamEndOrder: ('solution' | 'judge')[] = [];
+    const acceptedExits = new Map<'solution' | 'judge', boolean>();
+    // Streams are piped between the peers, so stdout is never buffered (an
+    // exchange may be arbitrarily long); only a bounded stderr is kept.
+    const stderrOf = { solution: '', judge: '' };
+    const start = (
+      command: string,
+      side: 'solution' | 'judge',
+      memoryLimitMB?: number
+    ) => {
+      const child = execa(
+        this.normalizeCommandForPlatform(
+          this.applyMemoryLimit(command, memoryLimitMB)
+        ),
+        {
+          shell: true,
+          detached: process.platform !== 'win32',
+          reject: false,
+          stripFinalNewline: false,
+          buffer: false,
+          ...(options.cwd !== undefined ? { cwd: options.cwd } : {}),
+        }
+      );
+      child.stderr?.on('data', (chunk: Buffer | string) => {
+        if (stderrOf[side].length < 1024 * 1024)
+          stderrOf[side] += String(chunk);
+      });
+      // Execa promises settle after stream draining, which may reverse the
+      // observable completion order. Protocol causality follows stream EOF and native exit notifications.
+      void child.once('exit', () => exitOrder.push(side));
+      // Record EOF before pipe() forwards it to the peer. A peer can exit on
+      // that EOF before Node delivers the originating process's exit event.
+      child.stdout?.once('end', () => streamEndOrder.push(side));
+      this.activeProcesses.add(child);
+      // An early verdict can close the peer's input while a write is pending.
+      child.stdin?.on('error', () => {});
+      return child;
+    };
+    const solution = start(solutionCommand, 'solution', options.memoryLimitMB);
+    const judge = start(judgeCommand, 'judge', 1024);
+    solution.stdout?.pipe(judge.stdin!);
+    judge.stdout?.pipe(solution.stdin!);
+    let timedOut = false;
+    let stoppedBy: 'solution' | 'judge' | undefined;
+    const peerStops = new Set<'solution' | 'judge'>();
+    const stop = (child: execa.ExecaChildProcess): boolean => {
+      if (child.exitCode !== null || child.signalCode !== null) return false;
+      if (child.pid !== undefined) this.killProcessTree(child.pid);
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        /* Already closed. */
+      }
+      return true;
+    };
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      stop(solution);
+      stop(judge);
+    }, options.timeout);
+    const collect = async (
+      child: execa.ExecaChildProcess,
+      side: 'solution' | 'judge'
+    ): Promise<ExecutionResult> => {
+      let raw: execa.ExecaReturnValue | execa.ExecaError;
+      try {
+        raw = await child;
+      } catch (error) {
+        if (stoppedBy === undefined && !timedOut) stoppedBy = side;
+        const peer = side === 'solution' ? 'judge' : 'solution';
+        if (stop(side === 'solution' ? judge : solution)) peerStops.add(peer);
+        return {
+          stdout: '',
+          stderr: String(error),
+          exitCode: 127,
+          success: false,
+        };
+      }
+      const signal = (raw.signal ?? null) as NodeJS.Signals | null;
+      const exitCode =
+        raw.exitCode ?? 128 + (signal ? os.constants.signals[signal] : 0);
+      const success = !raw.failed && exitCode === 0;
+      const result: ExecutionResult = {
+        stdout: '',
+        stderr: stderrOf[side],
+        exitCode,
+        success,
+        timedOut,
+        memoryExceeded:
+          !timedOut && this.isMemoryError(exitCode, signal, stderrOf[side]),
+        terminatedByPeer: peerStops.has(side) && signal === 'SIGKILL',
+      };
+      const accepted =
+        side === 'judge'
+          ? (options.judgeAccepted?.(result) ?? success)
+          : success;
+      acceptedExits.set(side, accepted);
+      if (!accepted && stoppedBy === undefined && !timedOut) {
+        stoppedBy = side;
+        const peer = side === 'solution' ? 'judge' : 'solution';
+        if (stop(side === 'solution' ? judge : solution)) peerStops.add(peer);
+      }
+      return result;
+    };
+    try {
+      const [solutionResult, judgeResult] = await Promise.all([
+        collect(solution, 'solution'),
+        collect(judge, 'judge'),
+      ]);
+      if (!timedOut) {
+        const firstFailure = [...streamEndOrder, ...exitOrder].find(
+          side =>
+            acceptedExits.get(side) === false &&
+            !(side === 'solution' ? solutionResult : judgeResult)
+              .terminatedByPeer
+        );
+        if (firstFailure) stoppedBy = firstFailure;
+      }
+      return {
+        solution: solutionResult,
+        judge: judgeResult,
+        timedOut,
+        ...(stoppedBy ? { stoppedBy } : {}),
+      };
+    } finally {
+      clearTimeout(timeout);
+      stop(solution);
+      stop(judge);
+      this.activeProcesses.delete(solution);
+      this.activeProcesses.delete(judge);
+    }
   }
 
   /**
@@ -420,7 +571,7 @@ export class CommandExecutor {
   private killProcessTree(pid: number) {
     try {
       if (process.platform === 'win32') {
-        spawn('taskkill', ['/pid', pid.toString(), '/T', '/F'], {
+        spawnSync('taskkill', ['/pid', pid.toString(), '/T', '/F'], {
           shell: true,
           stdio: 'ignore',
         });

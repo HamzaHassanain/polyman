@@ -19,6 +19,24 @@ import type { LocalSolution } from '../src/types';
 import fs from 'fs';
 import path from 'path';
 
+// These orchestration tests mock all filesystem/steps. Actual staged builds and
+// the before-network compile gate have separate real-filesystem regression tests.
+vi.mock('../src/helpers/remote/local-verification', () => ({
+  verifyLocalBeforePush: vi.fn().mockResolvedValue({ ok: true, checks: [] }),
+}));
+vi.mock('../src/helpers/remote/task-export-preflight', () => ({
+  verifyPolygonExport: vi.fn().mockResolvedValue({
+    ok: true,
+    coverage: 'native-only',
+    warnings: [],
+    checks: [],
+  }),
+}));
+vi.mock('../src/helpers/safe-files', async original => ({
+  ...(await original<typeof import('../src/helpers/safe-files')>()),
+  readJson: () => steps.stepReadConfig(0, '/mock/cwd/prob'),
+}));
+
 vi.mock('../src/steps');
 vi.mock('../src/helpers/utils');
 vi.mock('../src/helpers/testset');
@@ -67,6 +85,7 @@ describe('actions.ts', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(testset.getResolvedTests).mockReturnValue([]);
     vi.spyOn(process, 'exit').mockImplementation((() => {}) as any);
     vi.spyOn(process, 'cwd').mockReturnValue('/mock/cwd');
     vi.mocked(utils.isNumeric).mockImplementation((s: string) =>
@@ -1704,6 +1723,21 @@ describe('actions.ts', () => {
   });
 
   describe('remotePushProblemAction', () => {
+    it('rejects invalid task configuration before creating or mutating a Polygon problem', async () => {
+      vi.mocked(steps.stepReadConfig).mockReturnValue({
+        name: 'local',
+        taskType: 'output-only',
+        interactive: false,
+      } as ConfigFile);
+      await expect(
+        actions.remotePushProblemAction('./local', { yes: true })
+      ).rejects.toThrow(/Invalid task configuration/);
+      expect(steps.stepCreateProblemOnPolygon).not.toHaveBeenCalled();
+      expect(steps.stepUpdateProblemInfo).not.toHaveBeenCalled();
+      expect(steps.stepUploadSolutions).not.toHaveBeenCalled();
+      expect(steps.stepUploadTestsets).not.toHaveBeenCalled();
+    });
+
     beforeEach(() => {
       vi.mocked(steps.stepReadCredentials).mockReturnValue({} as any);
       vi.mocked(steps.stepInitializeSDK).mockReturnValue({} as any);
@@ -1759,7 +1793,7 @@ describe('actions.ts', () => {
       expect(steps.stepUploadSolutions).toHaveBeenCalled();
       expect(steps.stepUploadChecker).toHaveBeenCalled();
       expect(steps.stepUploadValidator).toHaveBeenCalled();
-      expect(steps.stepUploadGenerators).toHaveBeenCalled();
+      expect(steps.stepUploadGenerators).not.toHaveBeenCalled();
       expect(steps.stepUploadStatements).toHaveBeenCalled();
       expect(steps.stepUploadMetadata).toHaveBeenCalled();
       expect(steps.stepUploadTestsets).toHaveBeenCalled();
@@ -1774,7 +1808,7 @@ describe('actions.ts', () => {
       } as any);
       vi.mocked(steps.stepUploadSolutions).mockImplementationOnce(
         (..._args: unknown[]) => {
-          const failures = _args[5] as string[];
+          const failures = _args[6] as string[];
           failures.push("solution java-sol: Unknown file type 'java.11'");
           return Promise.resolve();
         }
@@ -1824,7 +1858,10 @@ describe('actions.ts', () => {
 
     it('should pass the same failures list to every upload step', async () => {
       vi.mocked(steps.stepReadConfig).mockReturnValue(fullConfig());
-      await actions.remotePushProblemAction('./prob');
+      await actions.remotePushProblemAction('./prob', {
+        all: true,
+        generators: true,
+      });
       const lists = uploadSteps.map(name => {
         const args = vi.mocked(steps[name]).mock.calls[0] as unknown[];
         return args[args.length - 1];
@@ -1841,7 +1878,12 @@ describe('actions.ts', () => {
           (args[args.length - 1] as string[]).push(`${name}: boom`);
           return Promise.resolve(1);
         }) as any);
-        const error = await failure(actions.remotePushProblemAction('./prob'));
+        const error = await failure(
+          actions.remotePushProblemAction('./prob', {
+            all: true,
+            generators: true,
+          })
+        );
         expect(exitCodeFor(error)).toBe(4);
         expect(formatter.fmt.errorBox).toHaveBeenCalledWith(
           'PUSH COMPLETED WITH ERRORS'
@@ -1976,6 +2018,310 @@ describe('actions.ts', () => {
     });
   });
 
+  describe('note, accesses and render actions', () => {
+    const sdk = {
+      getNote: vi.fn(),
+      saveNote: vi.fn(),
+      getAccesses: vi.fn(),
+      setAccess: vi.fn(),
+      renderStatements: vi.fn(),
+    };
+    beforeEach(() => {
+      for (const fn of Object.values(sdk)) fn.mockReset();
+      vi.mocked(steps.stepReadCredentials).mockReturnValue({} as any);
+      vi.mocked(steps.stepInitializeSDK).mockReturnValue(sdk as any);
+      vi.mocked(steps.stepGetProblemId).mockReturnValue(7);
+    });
+
+    it('shows the note by default and only saves when asked', async () => {
+      sdk.getNote.mockResolvedValue('draft');
+      await actions.remoteNoteAction('7');
+      expect(sdk.saveNote).not.toHaveBeenCalled();
+      await actions.remoteNoteAction('7', { set: 'ready' });
+      await actions.remoteNoteAction('7', { clear: true });
+      expect(sdk.saveNote).toHaveBeenNthCalledWith(1, 7, 'ready');
+      expect(sdk.saveNote).toHaveBeenNthCalledWith(2, 7, '');
+    });
+
+    it('rejects a conflicting or too long note before any network step', async () => {
+      await expect(
+        actions.remoteNoteAction('7', { set: 'a', clear: true })
+      ).rejects.toThrow(PolymanError);
+      await expect(
+        actions.remoteNoteAction('7', { set: 'x'.repeat(51) })
+      ).rejects.toThrow(/50 characters/);
+      expect(steps.stepReadCredentials).not.toHaveBeenCalled();
+    });
+
+    it('lists access entries', async () => {
+      sdk.getAccesses.mockResolvedValue([
+        { login: 'alice', accessType: 'READ' },
+      ]);
+      await actions.remoteAccessesAction('7');
+      expect(formatter.fmt.info).toHaveBeenCalledWith(
+        expect.stringContaining('alice')
+      );
+    });
+
+    describe('remote access', () => {
+      beforeEach(() => {
+        sdk.getAccesses.mockResolvedValue([
+          { login: 'alice', accessType: 'WRITE' },
+        ]);
+        vi.mocked(steps.stepConfirmChange).mockResolvedValue(true);
+      });
+
+      it('sets a raised access after confirmation, with no retry flags needed', async () => {
+        await actions.remoteAccessAction('7', 'bob', 'read');
+        expect(sdk.setAccess).toHaveBeenCalledWith(7, 'bob', 'READ');
+      });
+
+      it('skips the call when the direct access is already set', async () => {
+        await actions.remoteAccessAction('7', 'alice', 'WRITE', { yes: true });
+        expect(sdk.setAccess).not.toHaveBeenCalled();
+      });
+
+      it('refuses a lowering under --yes without --allow-lockout', async () => {
+        await expect(
+          actions.remoteAccessAction('7', 'alice', 'NONE', { yes: true })
+        ).rejects.toThrow(/allow-lockout/);
+        expect(sdk.setAccess).not.toHaveBeenCalled();
+        await actions.remoteAccessAction('7', 'alice', 'NONE', {
+          yes: true,
+          allowLockout: true,
+        });
+        expect(sdk.setAccess).toHaveBeenCalledWith(7, 'alice', 'NONE');
+      });
+
+      it('changes nothing when the prompt is declined', async () => {
+        vi.mocked(steps.stepConfirmChange).mockResolvedValue(false);
+        await actions.remoteAccessAction('7', 'bob', 'WRITE');
+        expect(sdk.setAccess).not.toHaveBeenCalled();
+      });
+
+      it('explains that group access is not enough when the list cannot be read', async () => {
+        sdk.getAccesses.mockRejectedValue(new Error('access denied'));
+        await expect(
+          actions.remoteAccessAction('7', 'bob', 'READ')
+        ).rejects.toThrow(/direct WRITE or OWNER/);
+      });
+    });
+
+    it('fails with exit code 1 when any render fails, after listing all of them', async () => {
+      sdk.renderStatements.mockResolvedValue({
+        revision: 1,
+        renderingTimeSeconds: 0,
+        statements: [
+          {
+            language: 'english',
+            html: { status: 'OK', sizeBytes: 10 },
+            pdf: { status: 'FAILED', message: 'LaTeX error' },
+          },
+        ],
+        tutorials: [],
+      });
+      const error = await failure(actions.remoteRenderAction('7'));
+      expect(exitCodeFor(error)).toBe(1);
+      expect((error as Error).message).toMatch(/statement english pdf/);
+      expect(formatter.fmt.info).toHaveBeenCalledWith(
+        expect.stringContaining('LaTeX error')
+      );
+    });
+  });
+
+  describe('remoteIssuesAction', () => {
+    const sdk = { getIssues: vi.fn(), addIssue: vi.fn(), updateIssue: vi.fn() };
+    beforeEach(() => {
+      for (const fn of Object.values(sdk)) fn.mockReset();
+      vi.mocked(steps.stepReadCredentials).mockReturnValue({} as any);
+      vi.mocked(steps.stepInitializeSDK).mockReturnValue(sdk as any);
+      vi.mocked(steps.stepGetProblemId).mockReturnValue(7);
+    });
+
+    it('rejects bad input before touching credentials or sending a write', async () => {
+      for (const [op, id, opts] of [
+        ['add', undefined, { content: 'x' }],
+        ['add', undefined, { type: 'BUG', content: ' ' }],
+        ['add', '3', { type: 'BUG', content: 'x' }],
+        ['update', undefined, { comment: 'x' }],
+        ['update', '3', {}],
+        ['update', '3', { status: 'OPENED' }],
+        ['show', 'x', {}],
+      ] as const)
+        await expect(
+          actions.remoteIssuesAction('7', op, id, opts)
+        ).rejects.toThrow(PolymanError);
+      expect(steps.stepReadCredentials).not.toHaveBeenCalled();
+      expect(sdk.addIssue).not.toHaveBeenCalled();
+      expect(sdk.updateIssue).not.toHaveBeenCalled();
+    });
+
+    it('creates an issue and updates one with only the given changes', async () => {
+      sdk.addIssue.mockResolvedValue({ id: 9 });
+      sdk.updateIssue.mockResolvedValue({ id: 9, status: 'CLOSED' });
+      await actions.remoteIssuesAction('7', 'add', undefined, {
+        type: 'bug',
+        content: 'broken',
+      });
+      await actions.remoteIssuesAction('7', 'update', '9', {
+        status: 'closed',
+        assignee: '',
+      });
+      expect(sdk.addIssue).toHaveBeenCalledWith(7, {
+        type: 'BUG',
+        content: 'broken',
+      });
+      expect(sdk.updateIssue).toHaveBeenCalledWith(7, 9, {
+        status: 'CLOSED',
+        assignee: '',
+      });
+    });
+
+    it('tells the user to list issues after a Polygon failure on a write', async () => {
+      sdk.addIssue.mockRejectedValue(new PolymanError('lost', 4));
+      const error = await failure(
+        actions.remoteIssuesAction('7', 'add', undefined, {
+          type: 'BUG',
+          content: 'x',
+        })
+      );
+      expect(error).toMatchObject({ exitCode: 4 });
+      expect((error as PolymanError).hint).toMatch(/list/);
+      expect(sdk.addIssue).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows one issue and reports an unknown id', async () => {
+      sdk.getIssues.mockResolvedValue([]);
+      await expect(
+        actions.remoteIssuesAction('7', 'show', '5')
+      ).rejects.toThrow(/not found/);
+    });
+  });
+
+  describe('remoteInvocationsAction', () => {
+    const sdk = { getInvocations: vi.fn(), getInvocation: vi.fn() };
+    beforeEach(() => {
+      sdk.getInvocations.mockReset().mockResolvedValue([]);
+      sdk.getInvocation.mockReset();
+      vi.mocked(steps.stepReadCredentials).mockReturnValue({} as any);
+      vi.mocked(steps.stepInitializeSDK).mockReturnValue(sdk as any);
+      vi.mocked(steps.stepGetProblemId).mockReturnValue(7);
+    });
+
+    it('lists, optionally for one package', async () => {
+      await actions.remoteInvocationsAction('7');
+      await actions.remoteInvocationsAction('7', undefined, { package: '12' });
+      expect(sdk.getInvocations).toHaveBeenNthCalledWith(1, 7, undefined);
+      expect(sdk.getInvocations).toHaveBeenNthCalledWith(2, 7, 12);
+    });
+
+    it('reads one invocation by id', async () => {
+      sdk.getInvocation.mockResolvedValue({
+        invocation: {
+          id: 3,
+          description: '',
+          testset: 'tests',
+          status: 'FINISHED',
+          creationTimeSeconds: 0,
+          violateTag: false,
+          solutions: [],
+          tests: [],
+        },
+        runs: [],
+      });
+      await actions.remoteInvocationsAction('7', '3');
+      expect(sdk.getInvocation).toHaveBeenCalledWith(7, 3);
+      expect(sdk.getInvocations).not.toHaveBeenCalled();
+    });
+
+    it('rejects bad input before touching credentials', async () => {
+      await expect(actions.remoteInvocationsAction('7', 'abc')).rejects.toThrow(
+        PolymanError
+      );
+      await expect(
+        actions.remoteInvocationsAction('7', '3', { package: '1' })
+      ).rejects.toThrow(PolymanError);
+      expect(steps.stepReadCredentials).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('remoteStressAction', () => {
+    const sdk = {
+      getStresses: vi.fn(),
+      saveStress: vi.fn(),
+      deleteStress: vi.fn(),
+      runStresses: vi.fn(),
+      cancelStresses: vi.fn(),
+      addStressCountertest: vi.fn(),
+    };
+    beforeEach(() => {
+      for (const fn of Object.values(sdk)) fn.mockReset();
+      vi.mocked(steps.stepReadCredentials).mockReturnValue({} as any);
+      vi.mocked(steps.stepInitializeSDK).mockReturnValue(sdk as any);
+      vi.mocked(steps.stepGetProblemId).mockReturnValue(7);
+    });
+
+    it('rejects bad flags before touching credentials or the network', async () => {
+      for (const [op, opts] of [
+        ['save', {}],
+        ['delete', {}],
+        ['add-test', { index: '1' }],
+        ['run', { indices: 'x' }],
+      ] as const)
+        await expect(actions.remoteStressAction('7', op, opts)).rejects.toThrow(
+          PolymanError
+        );
+      expect(steps.stepReadCredentials).not.toHaveBeenCalled();
+    });
+
+    it('treats --index as a one-item list for run and cancel, never as "all"', async () => {
+      await actions.remoteStressAction('7', 'run', { index: '2' });
+      await actions.remoteStressAction('7', 'cancel', { index: '3' });
+      expect(sdk.runStresses).toHaveBeenCalledWith(7, [2]);
+      expect(sdk.cancelStresses).toHaveBeenCalledWith(7, [3]);
+      await expect(
+        actions.remoteStressAction('7', 'run', { index: '2', indices: '3' })
+      ).rejects.toThrow(/not both/);
+      expect(sdk.runStresses).toHaveBeenCalledTimes(1);
+    });
+
+    it('runs only the named stresses', async () => {
+      await actions.remoteStressAction('7', 'run', { indices: '2,3' });
+      expect(sdk.runStresses).toHaveBeenCalledWith(7, [2, 3]);
+      expect(sdk.cancelStresses).not.toHaveBeenCalled();
+      expect(formatter.fmt.successBox).toHaveBeenCalled();
+    });
+
+    it('creates, deletes and adds tests with the given values', async () => {
+      sdk.saveStress.mockResolvedValue({ index: 4 });
+      sdk.addStressCountertest.mockResolvedValue({ index: 9 });
+      await actions.remoteStressAction('7', 'save', {
+        pattern: 'g',
+        solutions: 'a.cpp',
+      });
+      await actions.remoteStressAction('7', 'delete', { index: '4' });
+      await actions.remoteStressAction('7', 'add-test', {
+        index: '4',
+        testset: 'tests',
+      });
+      expect(sdk.saveStress).toHaveBeenCalledWith(7, {
+        scriptPattern: 'g',
+        solutionNames: ['a.cpp'],
+      });
+      expect(sdk.deleteStress).toHaveBeenCalledWith(7, 4);
+      expect(sdk.addStressCountertest).toHaveBeenCalledWith(7, 4, 'tests');
+    });
+
+    it('reports a Polygon failure without exiting the process', async () => {
+      sdk.getStresses.mockRejectedValue(new Error('403'));
+      await expect(actions.remoteStressAction('7', 'list')).rejects.toThrow(
+        '403'
+      );
+      expect(formatter.fmt.errorBox).toHaveBeenCalled();
+      expect(process.exit).not.toHaveBeenCalled();
+    });
+  });
+
   describe('remoteViewProblemAction', () => {
     beforeEach(() => {
       vi.mocked(steps.stepReadCredentials).mockReturnValue({} as any);
@@ -2056,7 +2402,9 @@ describe('actions.ts', () => {
         id: 2,
         state: 'FAILED',
       } as any);
-      await actions.remotePackageProblemAction('./p', 'full');
+      await expect(
+        actions.remotePackageProblemAction('./p', 'full')
+      ).rejects.toThrow('Package build failed');
       expect(formatter.fmt.errorBox).toHaveBeenCalled();
     });
 

@@ -94,7 +94,9 @@ function remoteReport(fields: Record<string, unknown>): Partial<RunResult> {
 }
 
 beforeEach(() => {
-  dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pm-remote-')));
+  dir = fs.realpathSync.native(
+    fs.mkdtempSync(path.join(os.tmpdir(), 'pm-remote-'))
+  );
   runner = new FakeRunner();
   credentials = FAKE;
   ctx = {

@@ -324,6 +324,7 @@ export function ensureCheckerExists(
 export async function testCheckerItself() {
   try {
     const config = readConfigFile();
+    ensureCheckerExists(config.checker);
 
     if (config.checker.isStandard) {
       fmt.warning(

@@ -2,6 +2,7 @@
 
 A TypeScript-based CLI tool for Codeforces problem setters that automates problem preparation workflows including test generation, validation, solution verification, and checker integration.
 
+
 ---
 
 ## Table of Contents
@@ -14,6 +15,7 @@ A TypeScript-based CLI tool for Codeforces problem setters that automates proble
 6. [Execution Engine](#execution-engine)
 7. [Formatter System](#formatter-system)
 8. [Configuration Schema](#configuration-schema)
+   - [Task judging](#task-judging)
 9. [Compilation Pipeline](#compilation-pipeline)
 10. [Validation System](#validation-system)
 11. [Solution Testing](#solution-testing)
@@ -73,6 +75,24 @@ Polyman follows a layered architecture:
 
 ---
 
+Polyman routes local judging and Polygon sync through one CLI.
+The push preflight runs the
+existing local verification commands in child processes. Remote jobs share the
+CLI but have independent SDK queues and report state.
+
+```mermaid
+flowchart LR
+    CLI["cli.ts: command parsing"] --> Actions["actions.ts and steps.ts"]
+    Actions --> Judge["Local test and judge helpers"]
+    Actions --> Remote["Remote plans and export helpers"]
+    Judge --> Exec["executor.ts"]
+    Remote --> Exec
+    Remote --> SDK["PolygonSDK"]
+    Actions --> Reports["Formatter and JSON reports"]
+```
+
+---
+
 ## Core Components
 
 The CLI entry point is `src/cli.ts`. It uses Commander.js to parse argv and delegate to action functions in `src/actions.ts`. See [GUIDE.md - CLI Commands Reference](GUIDE.md#cli-commands-reference) for user-facing command descriptions, or read `src/cli.ts` for the wiring.
@@ -101,12 +121,12 @@ Each helper module owns a single domain. Function-level documentation is on Type
 - **`src/helpers/checker.ts`** — Checker compilation (custom or standard from `assets/checkers/`), checker invocation, and checker self-testing. Owns the verdict mapping from checker stdout to `CheckerVerdict`.
 - **`src/helpers/solution.ts`** — Solution compilation, execution against a testset, and verdict comparison. Responsible for enforcing the solution-tag contract (e.g. a WA solution must produce WA or PE on at least one test, as on Polygon).
 - **`src/helpers/create-template.ts`** — Materialises the bundled `template/` tree into a new problem directory when `polyman new` runs.
-- **`src/helpers/testlib-download.ts`** — Fetches `testlib.h` from the upstream GitHub repo for the `polyman download-testlib` command.
+- **`src/helpers/testlib-download.ts`** — Downloads `testlib.h` or installs local `testlib.h` and optional `genlib.h` with `--from`.
 - **`src/helpers/testset.ts`** — Testset and group resolution: given filters from CLI options, returns the matching testsets, groups, and indices.
 - **`src/helpers/script-parser.ts`** — Parses Polygon-format generation scripts (`gen [args] > N|$|{indices}`, FreeMarker comments and `<#list>` loops, `<#-- @group X -->` headers) and resolves them, together with `manualTests[]`, into a flat list of test-production instructions with concrete indices.
-- **`src/helpers/remote/`** — Polygon integration. `pulling.ts` and `pushing.ts` implement the per-component download/upload steps; `utils.ts` handles credentials, line-ending normalization, and problem-id extraction; `viewer.ts` formats `polyman remote view` output.
+- **`src/helpers/remote/`** — Polygon integration. `pulling.ts` and `pushing.ts` implement the per-component download/upload steps; `utils.ts` handles credentials, line-ending normalization, and problem-id extraction; `viewer.ts` formats `polyman remote view` output; `stress.ts`, `invocations.ts` and `issues.ts` hold the option parsing and display for `remote stress`, `remote invocations` and `remote issues`; `test-text.ts` converts validator/checker test text and manual test inputs to and from Polygon's CRLF without collapsing blank lines; `access.ts` plans a `remote access` change from the listed direct entries. `src/helpers/polygon-rules.ts` holds Polygon's save-time rules (50 ms time limit, generator-call limits, source-name clashes, `\multitest`/`\testcase` markup, resource size), run by `verify` and by the push preflight.
 
-For function-level docs see TypeDoc at https://hamzahassanain.github.io/polyman/.
+For function-level docs see TypeDoc at https://hamzahassanain.github.io/polyman/ (or run `npm run docs` locally).
 
 ---
 
@@ -223,9 +243,39 @@ Other methods: `success`, `error`, `warning`, `info`, `log`, `successBox`, `erro
 
 ## Configuration Schema
 
-The on-disk `Config.json` schema is described in [GUIDE.md - Configuration File Reference](GUIDE.md#configuration-file-reference) for users, and defined as TypeScript interfaces in `src/types.d.ts` (`ConfigFile`).
+`Config.json` is defined by `ConfigFile` and its related types in
+[`src/types.d.ts`](src/types.d.ts). The bundled template includes
+[`Config.schema.json`](template/Config.schema.json). Runtime loading also
+checks task-specific combinations in
+[`task-config.ts`](src/helpers/task-config.ts). Collection commands validate
+manifest shape, paths, duplicate entries, and the configuration fields needed
+for the selected operation. See the [configuration reference](GUIDE.md#configuration-file-reference).
 
----
+### Task judging
+
+`task-config.ts` resolves and validates `standard`, `function`, `interactive`,
+`communication`, and `output-only`. Legacy `interactive: true` selects the
+interactive mode when `taskType` is absent and a grader or interactor is
+configured; on its own (as `remote pull` writes it) the problem stays standard. `task-workflow.ts` prepares generated cases and judge tools,
+`task-compile.ts` builds linked submissions, and `task-runner.ts` runs and
+scores cases. Standard tasks retain the existing batch pipeline.
+
+- Function submissions link user functions with private grader sources. The
+  grader owns `main`.
+- Interactive submissions and the interactor run with bidirectional pipes.
+  The interactor receives case paths and owns the verdict. The contestant
+  process has its own exit and resource checks.
+- Communication can use an interactor or configured sequential phases. Each
+  sequential phase runs in a fresh directory under a shared time budget.
+- Output-only submissions read answer entries from a directory or ZIP through
+  `task-output.ts`. No contestant process is executed in this mode.
+
+`task-judge.ts` maps testlib exits to verdicts and checks normalized scores in
+the range 0 through 1. Judge crashes and malformed scores raise a judge error.
+`task-runner.ts` applies test or group weights and dependencies. For
+function-based interactive and communication graders, keep protocol authentication
+in the problem's private code and keep the public sample grader separate.
+See [task-mode configuration examples](GUIDE.md#function-interactive-communication-and-output-only-tasks).
 
 ## Compilation Pipeline
 
@@ -414,6 +464,27 @@ class PolygonSDK {
 
 The SDK exposes 50+ methods grouped under Problem Management, Statements, Solutions, Checker & Validator, Generators, Tests, Metadata, Packages, and Contests. See `src/polygon.ts` for the full method signatures and JSDoc, or TypeDoc for the rendered API.
 
+[`src/polygon.ts`](src/polygon.ts) implements the Polygon API endpoints used
+by the CLI. It signs requests, sends URL-encoded POST bodies, and handles JSON
+envelopes and raw file downloads. Each SDK instance queues its own requests.
+Collection concurrency comes from running separate SDK instances for separate
+problems.
+
+Retryable methods are listed explicitly in the SDK. Eligible transient
+failures get up to four total attempts with delays between retries. The SDK
+honors bounded `Retry-After` delays where available. Definitive Polygon failures
+return an error. Problem creation, commit, and package build are outside the
+retry allowlist. Writes whose repetition is visible or harmful (stress, issues
+and deletes) are not on the list either, and
+the delete, stress and issue callers tell the user to read the current state before
+trying again.
+
+PIN rejections are latched per SDK instance: the first "Pin is incorrect" or
+"Too many incorrect pin attempts" answer to a request that carried no PIN makes
+every later request fail immediately with a `PolymanError` (exit code 3), without
+sending anything. Polygon counts wrong PINs per user and PIN code, so repeating
+the call would only move the user toward the lockout.
+
 ### API Authentication
 
 Polygon API uses SHA-512 signature-based authentication.
@@ -465,7 +536,7 @@ Polygon API uses SHA-512 signature-based authentication.
 
 #### Security Considerations
 
-- API credentials stored in `~/.polyman/credentials.json`
+- API credentials stored in `~/.polyman/api_key` and `~/.polyman/secret_key`
 - File permissions set to 600 (owner read/write only)
 - Credentials never logged or displayed
 - Signature includes timestamp to prevent replay attacks
@@ -615,6 +686,72 @@ await Promise.all(promises);
 
 - 50 manual tests: ~50 seconds sequential → ~2 seconds parallel
 - 100 manual tests: ~100 seconds sequential → ~3 seconds parallel
+
+The diagrams above show the basic sequence. Current defaults differ in places (manual test upload, generators opt-in, preflight verification); the sections below describe the present behavior.
+
+#### Pull and recovery
+
+`remotePullProblemAction` routes a single problem to the existing download
+steps. For a group or problemset, `collection-pull.ts` loads every manifest
+member and remote ID before making API calls. The command downloads to a
+private `logs/polygon-pull-*` staging directory. Successful downloads overlay
+the destination, backing up changed files first and preserving local-only
+files. An individual download or requested testset failure leaves that member
+in staging. The collection writes one `summary.json` with the ordered results.
+
+`clearlog.ts` discovers log roots through the manifests and plans deletions
+before applying them. It preserves recovery data from the two newest pull runs
+per log root, ordered by recovery directory timestamps. `--dry-run` returns
+the plan without deletion. `--include-backups` also expires the retained copies.
+
+#### Export, verify, and push
+
+1. Load and validate the target configurations and manifest. For source and test
+   uploads, run local verification and configured checker and validator self-tests
+   through `local-verification.ts`.
+2. `task-export.ts` prepares the export plan. Transformed exports use a temporary
+   directory. `task-export-adapters.ts` supplies the task-specific wrappers.
+   `upload-validation.ts` checks staged input consistency and
+   `task-export-preflight.ts` compiles the export. A whole problemset passes the
+   gate before the first upload.
+3. The single-problem push creates a Polygon problem if needed and saves the
+   resulting ID. It then uploads the selected components. By default,
+   `pushing.ts` replaces testsets with resolved manual inputs, clearing stale
+   scripts and tests first. Generator uploads and public materials have separate
+   opt-in flags.
+4. `push-cache.ts` fingerprints staged source bytes and configuration by
+   component. Reuse requires a matching account, problem ID, and remote revision
+   checkpoint. Test replacement and scoring are recorded together. A fingerprint
+   cannot distinguish every browser edit in an already modified Polygon working
+   copy. Use `--force` to bypass reuse. Dry runs do not update this cache.
+
+Function exports support linked C++ grader sources. Interactive exports use an
+interactor and transcript checker. The adapter translates the local verdict
+fraction to a Polygon percentage. Two-phase communication uses a Polygon `runTwice`
+adapter, while output-only answers are replayed through private C++ solutions.
+These transforms operate on staged files. For the configuration and limitations
+of each mode, see [Polygon task exports in the guide](GUIDE.md#push-task-modes-to-polygon).
+
+`remote diff` and `remote push --dry-run` compare staged payloads through
+`diffing.ts`. Treat a preview as a content comparison. Actual source and test
+verification happens during push preflight.
+
+#### Batches, reports, and revisions
+
+`problemset.ts` loads registered sets for push, commit, and package. Pull also
+accepts group manifests. Push and pull use the bounded worker pool in
+`batch.ts`. By default it runs one problem at a time, and
+`--batch-size=N` permits up to N simultaneous jobs. Each job retains its SDK
+request order and the final results retain manifest order.
+
+`report.ts` and `formatter.ts` use asynchronous context for child reports,
+credential redaction, and formatter routing. Batch commands emit one ordered
+document to stdout with `--json`. Tagged progress goes to stderr. A failed
+member contributes a nonzero batch status and later members still run.
+
+Problemset commits run serially and can refresh the corresponding push cache
+checkpoint. Package builds use independent concurrent jobs and poll for
+verified package states. Push, commit, and package are separate operations.
 
 ---
 
@@ -873,11 +1010,20 @@ Important considerations for development, deployment, and platform-specific beha
 
 ### Performance Considerations
 
-- **Parallel Execution:** Currently sequential; could parallelize test generation and solution execution
-- **Caching:** Compiled executables are not cached between runs
-- **Memory Limiting:** Only supported on Linux via `ulimit`
+Standard C++ builds can reuse the content-addressed compilation cache in
+`.polyman/cache/compiled/`. Compiler options, sources, and relevant headers
+contribute to the cache key. Linked task graders compile directly so a changed
+grader is reflected in the binary. The separate push cache reuses successful
+remote sections. Package jobs run concurrently, while collection push and pull
+use the configured problem concurrency limit.
 
 ### Platform Differences
+
+Linux is the default for judge and preflight testing. Resource
+limiting depends on the platform and execution mode. The export preflight
+reports its compile coverage and can probe an available matching MinGW target.
+Local builds cannot reproduce the whole Polygon compiler environment. Polygon
+package verification checks the server-side export.
 
 **Linux:**
 
@@ -902,7 +1048,6 @@ Important considerations for development, deployment, and platform-specific beha
 ### Future Enhancements
 
 - Parallel test execution
-- Compiled executable caching
 - Windows native memory limiting
 - Progress bars for long operations
 - Config validation schema
@@ -910,10 +1055,21 @@ Important considerations for development, deployment, and platform-specific beha
 
 ---
 
+### File and process boundaries
+
+Collection operations check that manifest paths stay under the
+intended root and reject symlinks on managed paths. Pull stages before installing
+a member.
+Interactive and phased modes isolate process I/O and working directories.
+Use a contest judge with OS sandboxing for untrusted submissions.
+
+---
+
 ## Related Documentation
 
 - **User Guide:** `README.md`
 - **Template Guide:** `GUIDE.md`
+- [Configuration schema](template/Config.schema.json)
 - **Testlib Documentation:** [testlib on GitHub](https://github.com/MikeMirzayanov/testlib)
 - **Polygon System:** [Codeforces Polygon](https://polygon.codeforces.com/)
 - **Agent design:** [`design/agent/`](design/agent/README.md)

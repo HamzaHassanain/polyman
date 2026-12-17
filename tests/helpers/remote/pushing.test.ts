@@ -50,9 +50,15 @@ type MockedSdk = {
   saveCheckerTest: Mock;
   saveValidatorTest: Mock;
   saveStatement: Mock;
+  getStatements: Mock;
+  deleteStatement: Mock;
   saveGeneralDescription: Mock;
   saveTags: Mock;
   saveScript: Mock;
+  clearScript: Mock;
+  getTests: Mock;
+  deleteTests: Mock;
+  enablePoints: Mock;
   saveTest: Mock;
   setTestGroup: Mock;
   enableGroups: Mock;
@@ -73,9 +79,17 @@ function buildSdk(): { sdk: PolygonSDK; mocks: MockedSdk } {
     saveCheckerTest: vi.fn().mockResolvedValue(undefined),
     saveValidatorTest: vi.fn().mockResolvedValue(undefined),
     saveStatement: vi.fn().mockResolvedValue(undefined),
+    getStatements: vi
+      .fn()
+      .mockResolvedValue({ english: { name: 'Old English' } }),
+    deleteStatement: vi.fn().mockResolvedValue(undefined),
     saveGeneralDescription: vi.fn().mockResolvedValue(undefined),
     saveTags: vi.fn().mockResolvedValue(undefined),
     saveScript: vi.fn().mockResolvedValue(undefined),
+    clearScript: vi.fn().mockResolvedValue(undefined),
+    getTests: vi.fn().mockResolvedValue([]),
+    deleteTests: vi.fn().mockResolvedValue(undefined),
+    enablePoints: vi.fn().mockResolvedValue(undefined),
     saveTest: vi.fn().mockResolvedValue(undefined),
     setTestGroup: vi.fn().mockResolvedValue(undefined),
     enableGroups: vi.fn().mockResolvedValue(undefined),
@@ -706,14 +720,9 @@ describe('pushing.ts', () => {
       expect(failures).toEqual(['testset tests clear: c']);
     });
 
-    it('should record a failed testset clear when saveScript rejects', async () => {
+    it('should record a failed testset clear when clearScript rejects', async () => {
       const { sdk, mocks } = buildSdk();
-      mocks.saveScript.mockImplementation(
-        (_id: number, _n: string, script: string) =>
-          script === ' '
-            ? Promise.reject(new Error('c'))
-            : Promise.resolve(undefined)
-      );
+      mocks.clearScript.mockRejectedValue(new Error('c'));
       const failures: string[] = [];
       const cfg = asConfig({
         generators: [{ name: 'gen', source: './gen.cpp' }],
@@ -1240,21 +1249,23 @@ describe('pushing.ts', () => {
       );
     });
 
-    it('should upload a checker test with an empty output', async () => {
+    it('keeps exact-empty checker cases local with an explicit warning', async () => {
       const { sdk, mocks } = buildSdk();
       const cfg = checkerCfgWithTests([
-        { input: 'i', output: '', answer: 'a', expectedVerdict: 'WA' },
+        {
+          input: 'i',
+          output: '',
+          answer: 'a',
+          expectedVerdict: 'WRONG_ANSWER',
+        },
       ]);
-
-      await pushing.uploadChecker(sdk, 1, 'dir', cfg);
-
-      expect(mocks.saveCheckerTest).toHaveBeenCalledWith(
-        1,
-        1,
-        'i',
-        '',
-        'a',
-        'WA'
+      const failures: string[] = [];
+      await pushing.uploadChecker(sdk, 1, 'dir', cfg, failures);
+      expect(mocks.saveCheckerTest).not.toHaveBeenCalled();
+      expect(failures).toEqual([]);
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      expect(fmt.warning).toHaveBeenCalledWith(
+        expect.stringMatching(/local.only.*output/i)
       );
     });
 
@@ -1841,6 +1852,229 @@ describe('pushing.ts', () => {
     });
   });
 
+  describe('pruneSolutions', () => {
+    const cfg = asConfig({
+      solutions: [
+        { name: 'main', source: './solutions/main.cpp', tag: 'MA' },
+        { name: 'wa', source: './solutions/wa.cpp', tag: 'WA' },
+      ],
+    });
+    const remote = (...names: string[]) =>
+      vi.fn().mockResolvedValue(names.map(name => ({ name })));
+
+    it('deletes only remote solutions that Config.json does not list', async () => {
+      const { sdk, mocks } = buildSdk();
+      Object.assign(mocks, {
+        getSolutions: remote('main.cpp', 'wa.cpp', 'old.cpp'),
+        deleteSolution: vi.fn().mockResolvedValue(undefined),
+      });
+      const deleted = await pushing.pruneSolutions(sdk, 1, cfg);
+      expect(deleted).toEqual(['old.cpp']);
+      expect(
+        (mocks as unknown as { deleteSolution: Mock }).deleteSolution
+      ).toHaveBeenCalledExactlyOnceWith(1, 'old.cpp');
+    });
+
+    it('never prunes when no local solution is configured', async () => {
+      const { sdk, mocks } = buildSdk();
+      const getSolutions = remote('old.cpp');
+      Object.assign(mocks, { getSolutions });
+      expect(await pushing.pruneSolutions(sdk, 1, asConfig({}))).toEqual([]);
+      expect(getSolutions).not.toHaveBeenCalled();
+    });
+
+    it('records a failed delete and keeps going', async () => {
+      const { sdk, mocks } = buildSdk();
+      Object.assign(mocks, {
+        getSolutions: remote('a.cpp', 'b.cpp', 'main.cpp'),
+        deleteSolution: vi
+          .fn()
+          .mockRejectedValueOnce(new Error('boom'))
+          .mockResolvedValue(undefined),
+      });
+      const failures: string[] = [];
+      const deleted = await pushing.pruneSolutions(sdk, 1, cfg, failures);
+      expect(deleted).toEqual(['b.cpp']);
+      expect(failures).toEqual(['prune solution a.cpp: boom']);
+    });
+
+    it('deletes nothing when the remote list cannot be read', async () => {
+      const { sdk, mocks } = buildSdk();
+      const deleteSolution = vi.fn();
+      Object.assign(mocks, {
+        getSolutions: vi.fn().mockRejectedValue(new Error('down')),
+        deleteSolution,
+      });
+      const failures: string[] = [];
+      expect(await pushing.pruneSolutions(sdk, 1, cfg, failures)).toEqual([]);
+      expect(deleteSolution).not.toHaveBeenCalled();
+      expect(failures).toEqual(['prune solutions: down']);
+    });
+  });
+
+  describe('validator test text', () => {
+    it('uploads blank lines of a validator test unchanged apart from CRLF', async () => {
+      vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
+      const { sdk, mocks } = buildSdk();
+      mockedExistsSync.mockReturnValue(true);
+      mockReadFileSyncWith(p =>
+        String(p).endsWith('.json')
+          ? JSON.stringify({
+              tests: [
+                { index: 1, input: 'a\n\n\nb', expectedVerdict: 'VALID' },
+              ],
+            })
+          : 'int main(){}'
+      );
+      await pushing.uploadValidator(
+        sdk,
+        1,
+        'dir',
+        asConfig({
+          validator: {
+            name: 'val',
+            source: 'val.cpp',
+            testsFilePath: 'val.json',
+          },
+        })
+      );
+      expect(mocks.saveValidatorTest).toHaveBeenCalledWith(
+        1,
+        1,
+        'a\r\n\r\n\r\nb',
+        'VALID'
+      );
+    });
+  });
+
+  describe('Polygon flags', () => {
+    it('sends statement review flags only when configured', async () => {
+      const { sdk, mocks } = buildSdk();
+      mockedExistsSync.mockReturnValue(false);
+      await pushing.uploadStatements(
+        sdk,
+        1,
+        'dir',
+        asConfig({
+          name: 'P',
+          statements: {
+            english: {
+              encoding: 'UTF-8',
+              name: 'P',
+              showInReview: false,
+              showCautionsAndGrammaticalFixes: true,
+            },
+            russian: { encoding: 'UTF-8', name: 'P' },
+          },
+        })
+      );
+      expect(mocks.saveStatement).toHaveBeenNthCalledWith(
+        1,
+        1,
+        'english',
+        expect.objectContaining({
+          showInReview: false,
+          showCautionsAndGrammaticalFixes: true,
+        })
+      );
+      const second = mocks.saveStatement.mock.calls[1][2] as object;
+      expect(second).not.toHaveProperty('showInReview');
+      expect(second).not.toHaveProperty('showCautionsAndGrammaticalFixes');
+    });
+
+    it('sends wellFormed always, and the interaction-log flag only for interactive problems', async () => {
+      const { sdk, mocks } = buildSdk();
+      await pushing.updateProblemInfo(
+        sdk,
+        1,
+        asConfig({
+          interactive: true,
+          wellFormed: false,
+          useInteractionLogInExampleTests: false,
+        })
+      );
+      expect(mocks.updateProblemInfo).toHaveBeenLastCalledWith(1, {
+        interactive: true,
+        wellFormed: false,
+        useInteractionLogInExampleTests: false,
+      });
+      await pushing.updateProblemInfo(
+        sdk,
+        1,
+        asConfig({
+          interactive: false,
+          wellFormed: true,
+          useInteractionLogInExampleTests: true,
+        })
+      );
+      expect(mocks.updateProblemInfo).toHaveBeenLastCalledWith(1, {
+        interactive: false,
+        wellFormed: true,
+      });
+    });
+
+    it('sends a manual test interaction log as testInteractionLogForStatements', async () => {
+      const { sdk, mocks } = buildSdk();
+      mockedExistsSync.mockReturnValue(true);
+      mockedReadFileSync.mockReturnValue('in');
+      await pushing.uploadTestsets(
+        sdk,
+        1,
+        'dir',
+        asConfig({
+          testsets: [
+            {
+              name: 'tests',
+              generatorScript: { script: '' },
+              manualTests: [
+                { input: 'a.in', index: 1, interactionLogForStatements: '> 1' },
+                { input: 'b.in', index: 2 },
+              ],
+            },
+          ],
+        })
+      );
+      const opts = mocks.saveTest.mock.calls.map(c => c[4] as object);
+      expect(opts[0]).toMatchObject({ testInteractionLogForStatements: '> 1' });
+      expect(opts[1]).not.toHaveProperty('testInteractionLogForStatements');
+    });
+
+    it('sends statement example text only when it is set', async () => {
+      const { sdk, mocks } = buildSdk();
+      mockedExistsSync.mockReturnValue(true);
+      mockedReadFileSync.mockReturnValue('x');
+      await pushing.uploadTestsets(
+        sdk,
+        1,
+        'dir',
+        asConfig({
+          testsets: [
+            {
+              name: 'tests',
+              generatorScript: { script: '' },
+              manualTests: [
+                {
+                  input: 'a.in',
+                  index: 1,
+                  inputForStatements: '\\multitest\n\\testcase\n1',
+                  outputForStatements: '\\multitest\n\\testcase\n2',
+                },
+                { input: 'b.in', index: 2 },
+              ],
+            },
+          ],
+        })
+      );
+      const opts = mocks.saveTest.mock.calls.map(c => c[4] as object);
+      expect(opts[0]).toMatchObject({
+        testInputForStatements: '\\multitest\n\\testcase\n1',
+        testOutputForStatements: '\\multitest\n\\testcase\n2',
+      });
+      expect(opts[1]).not.toHaveProperty('testInputForStatements');
+      expect(opts[1]).not.toHaveProperty('testOutputForStatements');
+    });
+  });
+
   describe('updateProblemInfo', () => {
     it('should send all populated fields', async () => {
       const { sdk, mocks } = buildSdk();
@@ -1901,7 +2135,28 @@ describe('pushing.ts', () => {
       });
       const result = await pushing.uploadTestsets(sdk, 1, 'dir', cfg);
       expect(result).toEqual({ testsCount: 0, manualsCount: 0 });
-      expect(mocks.saveScript).toHaveBeenCalledWith(1, 'tests', ' ');
+      expect(mocks.clearScript).toHaveBeenCalledWith(1, 'tests');
+      expect(mocks.saveScript).not.toHaveBeenCalled();
+    });
+
+    it('keeps blank lines in a manual test input on Linux', async () => {
+      vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
+      const { sdk, mocks } = buildSdk();
+      mockedExistsSync.mockReturnValue(true);
+      mockedReadFileSync.mockReturnValue('1\n\n\n\n2\n');
+      const cfg = asConfig({
+        testsets: [
+          { name: 'tests', manualTests: [{ input: 'm1.txt', index: 1 }] },
+        ],
+      });
+      await pushing.uploadTestsets(sdk, 1, 'dir', cfg);
+      expect(mocks.saveTest).toHaveBeenCalledWith(
+        1,
+        'tests',
+        1,
+        '1\r\n\r\n\r\n\r\n2\r\n',
+        expect.anything()
+      );
     });
 
     it('should upload manual tests and generator script', async () => {
@@ -2014,12 +2269,12 @@ describe('pushing.ts', () => {
       expect(mocks.saveTest).not.toHaveBeenCalled();
     });
 
-    it('should swallow saveScript failure', async () => {
+    it('records no generated tests when saveScript fails', async () => {
       const { sdk, mocks } = buildSdk();
       let scriptCalls = 0;
       mocks.saveScript.mockImplementation(() => {
         scriptCalls++;
-        if (scriptCalls === 2) return Promise.reject(new Error('script fail'));
+        if (scriptCalls === 1) return Promise.reject(new Error('script fail'));
         return Promise.resolve(undefined);
       });
       const cfg = asConfig({
@@ -2032,7 +2287,61 @@ describe('pushing.ts', () => {
         ],
       });
       const result = await pushing.uploadTestsets(sdk, 1, 'dir', cfg);
-      expect(result.testsCount).toBe(1);
+      expect(result.testsCount).toBe(0);
+    });
+
+    it('skips generated group assignments when the script was rejected', async () => {
+      const { sdk, mocks } = buildSdk();
+      mocks.saveScript.mockRejectedValue(new Error('script rejected'));
+      const failures: string[] = [];
+      const result = await pushing.uploadTestsets(
+        sdk,
+        1,
+        'dir',
+        asConfig({
+          generators: [{ name: 'gen', source: './gen.cpp' }],
+          testsets: [
+            {
+              name: 'tests',
+              generatorScript: { script: '<#-- @group 1 -->\ngen 1 > 5' },
+            },
+          ],
+        }),
+        failures
+      );
+      expect(mocks.setTestGroup).not.toHaveBeenCalled();
+      expect(result.testsCount).toBe(0);
+      expect(failures).toHaveLength(1);
+    });
+
+    it('uploads manual tests sequentially without overlapping mutations', async () => {
+      const { sdk, mocks } = buildSdk();
+      let active = 0;
+      let peak = 0;
+      mocks.saveTest.mockImplementation(async () => {
+        active++;
+        peak = Math.max(peak, active);
+        await Promise.resolve();
+        active--;
+      });
+      await pushing.uploadTestsets(
+        sdk,
+        1,
+        'dir',
+        asConfig({
+          testsets: [
+            {
+              name: 'tests',
+              manualTests: [
+                { index: 1, input: './manual/a.in' },
+                { index: 2, input: './manual/b.in' },
+              ],
+            },
+          ],
+        })
+      );
+      expect(mocks.saveTest).toHaveBeenCalledTimes(2);
+      expect(peak).toBe(1);
     });
 
     it('should assign groups to generated tests via setTestGroup, not saveTest', async () => {
@@ -2074,11 +2383,9 @@ describe('pushing.ts', () => {
       });
       const result = await pushing.uploadTestsets(sdk, 1, 'dir', cfg);
       expect(result.testsCount).toBe(2);
-      // Second saveScript call: the first one clears the testset.
-      const pushed = mocks.saveScript.mock.calls[1][2] as string;
-      expect(pushed).toBe(
-        '<#-- Header -->\n<#-- @group main -->\ngen 10 > $\ngen 100 > $'
-      );
+      // Clearing uses clearScript; saveScript receives only the real script.
+      const pushed = mocks.saveScript.mock.calls[0][2] as string;
+      expect(pushed).toBe('\n\ngen 10 > $\ngen 100 > $');
     });
 
     it('should swallow setTestGroup failure for grouped generator tests', async () => {

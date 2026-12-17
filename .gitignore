@@ -12,3 +12,25 @@ coverage/
 
 # probe and eval raw results, the tables go in the READMEs
 evals/**/results/
+
+# Local credentials and problem execution artifacts
+.env
+.env.*
+!.env.example
+!.env.sample
+**/.polyman/api_key
+**/.polyman/secret_key
+**/.polyman/credentials.json
+**/.polyman/cache/
+.claude/settings.local.json
+build/
+logs/
+solutions-outputs/
+polygon-export/
+__pycache__/
+*.py[cod]
+*.o
+*.obj
+*.exe
+.DS_Store
+Thumbs.db

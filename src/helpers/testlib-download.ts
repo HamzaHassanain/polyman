@@ -4,7 +4,36 @@
  */
 
 import https from 'https';
+import fs from 'fs';
+import path from 'path';
 import { PolymanError } from '../errors';
+
+/** Install a local testlib.h and optional genlib.h without network access. */
+export function installLocalHeaders(
+  sourceDirectory: string,
+  targetDirectory = process.cwd()
+): void {
+  const names = ['testlib.h'];
+  if (fs.existsSync(path.join(sourceDirectory, 'genlib.h')))
+    names.push('genlib.h');
+  // Read and check the complete pair before writing either header.
+  const headers = names.map(name => {
+    const source = path.resolve(sourceDirectory, name);
+    if (!fs.existsSync(source) || !fs.statSync(source).isFile())
+      throw new PolymanError(`Missing local header: ${source}`, 2);
+    const content = fs.readFileSync(source);
+    const target = path.resolve(targetDirectory, name);
+    const exists = fs.existsSync(target);
+    if (exists && !fs.readFileSync(target).equals(content))
+      throw new PolymanError(
+        `${target} already exists with different contents; it was not replaced`,
+        2
+      );
+    return { target, content, exists };
+  });
+  for (const { target, content, exists } of headers)
+    if (!exists) fs.writeFileSync(target, content, { flag: 'wx' });
+}
 
 /**
  * Downloads a file from a URL using HTTPS.

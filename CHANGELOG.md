@@ -2,6 +2,94 @@
 
 ## Unreleased
 
+- Add `remote access <target> <login> <READ|WRITE|NONE>` (`problem.setAccess`).
+  It asks for confirmation, skips a change that is already in place, refuses
+  `OWNER`, groups and a direct owner, and never retries. A change that lowers an
+  access needs `--allow-lockout` with `--yes`, since the caller's own login is
+  not known locally.
+- Add per-manual-test `inputForStatements` and `outputForStatements`, with
+  `\multitest`/`\testcase` markup checked by `verify` and `remote push` before
+  upload. `remote pull` stores them and reads manual test input from the exact
+  `inputBase64` bytes.
+- Add local checks for Polygon save-time rules: generator-call argument limits,
+  time limit multiple of 50 ms, source names that clash ignoring case and
+  extension, and the 16 MB resource total.
+- Fix manual test uploads collapsing runs of blank lines on Linux and macOS;
+  `remote diff` now compares the same text push sends.
+- Add Polygon settings that were never sent: `wellFormed` and
+  `useInteractionLogInExampleTests` (top level), `showInReview` and
+  `showCautionsAndGrammaticalFixes` (per statement language) and
+  `interactionLogForStatements` (per manual test). They are pushed only when
+  set, including `false`, and `remote pull` writes them back.
+- Add `remote push --solutions --prune`, which deletes remote solutions missing
+  from `Config.json` after a fully successful solutions upload. Delete calls
+  for solutions, files, validator/checker tests and statement resources exist
+  in the SDK and are never retried.
+- Add `remote commit --cautions` (advisory Polygon cautions before the commit),
+  `remote stress`, `remote invocations`, `remote issues`, `remote note`,
+  `remote accesses` and `remote render`. Writes to Polygon (stress, issues,
+  note) are never retried automatically.
+- Fix: validator and checker test text keeps runs of blank lines on push and
+  pull (they were collapsed on Linux and macOS).
+- The first "Pin is incorrect" or lockout answer now stops every later call on
+  that SDK instance, so a pinned problem cannot use up Polygon's 20-attempt
+  limit. Polyman still cannot send a PIN.
+
+- Fix: a bare `interactive: true` stays a standard task; read-only remote
+  previews no longer need generated inputs; collection pull keeps local task
+  settings (taskType, graders, group scoring, generator scripts); group policies
+  are only forced on groups with points; exported interactors keep testlib's
+  `quitf` and default to full score; interactive judging no longer caps the
+  exchange size; large compiler warnings no longer fail the push compile check;
+  validation expands the generator script once per run; `OK` solutions must pass
+  every test; `minimum` group scoring warns that Polygon scores it all-or-nothing.
+
+- Add tagged push/commit progress and successful-section push caching, including
+  coherent test replacement/scoring retries, JSON cached actions and `--force`.
+
+- Exclude `.out` answer files from local public attachment archives and opted-in
+  Polygon attachment exports; include Windows `.bat` helpers in explicit exports.
+
+- Polygon pushes now upload resolved testcase inputs manually by default, preserving
+  indices, groups, points and local generation recipes. `--all` excludes generator
+  programs/scripts; explicitly add `--generators` to opt into their upload. Dry-run
+  previews use the same manual export without modifying local files.
+
+- Source/test pushes automatically regenerate/verify tests, run configured checker
+  and validator self-tests, check upload inputs, and compile the exact export for
+  every collection member before the first remote mutation. Dry-run previews
+  detect duplicate inputs and warn about local-only exact-empty checker cases.
+- Testset replacements delete stale manual indices after clearing scripts and
+  enable points before uploading point-bearing tests. Intentional repetitions
+  use the explicit `skipDuplicatedTestsValidation` setting. Test deletion is
+  never automatically retried after an ambiguous response.
+
+- Source/test pushes compile the exact staged C++ export before any remote
+  mutation, checking the whole problemset first. The existing local compiler is
+  sufficient; matching MinGW checks run when available. Failed builds stop the
+  push with bounded diagnostics that omit private grader source excerpts.
+
+- Fix manual-only testset pushes: clear generation scripts through
+  `problem.clearScript`, never empty/whitespace `saveScript` calls. Remove the
+  duplicate group-disable request and reject empty SDK script saves locally.
+- `remote push` accepts an ordered `Problemset.json` or its parent folder,
+  pushes all listed problems, continues after member failures, and emits one
+  aggregate JSON report. Retries reuse each child's saved Polygon ID.
+  Problemsets register ordinary Config.json problems.
+
+- Export function, interactive, two-phase communication and output-only tasks
+  through `remote push`: native linked grader resources, interactor/transcript
+  adapters, run-twice settings, private output replay models and public materials.
+  Dry-run/diff use the same temporary export and preserve source artifacts.
+
+- `download-testlib --from <directory>` installs a local `testlib.h` and optional
+  `genlib.h` without downloading. Existing differing headers are preserved.
+
+- Statement parsing recognizes semibold/code metadata wrappers and current
+  headings, ignores literal `cppblock`/`filecontents` contents, respects
+  literal scoped `NoExamples`, and imports literal file-based sample inputs
+  without reading their answers. Score/limit tables remain authoring LaTeX.
+
 - polyman needs Node.js 22.12 or newer. Node 20 is end of life since April 2026, and Ink 8 (the chat UI) and chalk 6 need Node 22. The chat moves to Ink 8, with the same keys and look (GitHub PR 148).
 - New `polyman remote diff <dir>` compares a local problem with its Polygon copy and prints one line per component: `same`, `changed`, `local-only` (a push would upload it) or `remote-only` (a push would leave it alone). `--json` puts the list in a report with a `changes` count, and finding differences is not a failure: it still exits 0. It reads the files through the same code `push` uploads from, so the Java class rename, the generator script rewrite and the line-ending normalization are all already in the text it compares, and local `LF` against Polygon `CRLF` counts as the same file. Nothing is uploaded, downloaded to disk or written to `Config.json`. A solution whose tag changed counts as `changed`, since a push sends the tag too. Generated test contents, `sourceType`, limits, problem tags, the title and test groups are not compared, and a testset that exists only on Polygon cannot be detected because the API does not list them; each such gap is a `warnings` line. A problem with no `problemId` is not on Polygon yet, so it exits 2 and points at `--dry-run`. A problem Polygon cannot read at all exits 4 (GitHub #10).
 - `remote push` accepts `-d, --dry-run`: the same comparison inside the command that would do the damage, printed as "what this push would change". It stops before the create-problem prompt, so it creates no problem, clears no testset, uploads nothing and leaves `Config.json` alone. With `--json` the report has the `remote diff` shape and keeps `"command": "remote push"`.
@@ -60,3 +148,12 @@
 - Generator, validator and checker failures end with an error and an exit code instead of `process.exit` (GitLab #67).
 - The Node version check accepts a `v`-prefixed version and Node majors above 22.
 - `run`, `test` and `verify` can scale the time limit per language with the optional `timeLimitMultipliers` in `Config.json`, for example `{ "java": 2, "python": 3 }`. Local runs only, Polygon still gets the plain `timeLimit`. A bad value stops before anything runs. From GitHub PR 98 by ElectLive (GitLab #5, #11).
+
+### Local task modes
+
+- Add explicit standard/function/interactive/communication/output-only judging.
+- Link C++ grader sources and task headers, with fresh builds after header edits.
+- Run live interactors separately, isolate sequential communication processes,
+  and judge output directories or stored/deflated output ZIPs without execution.
+- Preserve normalized partial scores and aggregate group minimum/all-or-nothing
+  scores in JSON verification reports; propagate judge failures separately.

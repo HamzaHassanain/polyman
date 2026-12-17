@@ -160,3 +160,49 @@ Read these on demand — do not pull all of them into context at the start of a 
 ## 10. Commit/PR conventions
 
 Recent log style is short, lowercase, prefix-tagged: `cli: …`, `fix: …`, `configs: …`. Match it. Don't ship commented-out code. Don't add backwards-compat shims for code you control. Run lint and build before opening a PR.
+
+**Problemset pushes:** `remote push <set>` or `<set>/Problemset.json` uses the
+existing ordered collection format and each child's Config.json. Reject duplicate/escaping members and duplicate remote IDs before
+uploads. Continue after per-problem failures, preserve saved IDs for retries, and
+emit one aggregate JSON document with redacted child reports. Keep single-problem
+reports unchanged. `ReportCollector.capture` isolates sequential child reports.
+
+**Polygon scripts:** manual-only testsets use `problem.clearScript`;
+never clear with an empty/whitespace `problem.saveScript` source. Generated scripts
+are saved only when nonempty.
+
+**Problemset commits:** `remote commit <set-or-Problemset.json> "message"` validates
+all member paths and Polygon IDs before the first commit, then commits sequentially
+with one aggregate summary/JSON report. Failures do not stop later members. Remote
+commit uses ID snapshots and does not validate push-only task modes or sources.
+Never automatically retry `problem.commitChanges`; preserve single-target behavior.
+
+**Testlib exports:** Keep `#include "testlib.h"` in Polygon tool sources and
+adapters and rely on Polygon's provided tool support. Never upload testlib.h,
+inline its body, or require a local library copy merely to prepare an export.
+Local compilation may keep a private local header copy. Verify remote tool
+compilation and report any unavailable platform-header support.
+
+Public attachment defaults: provide Windows `compile.bat`/`run.bat` alongside
+POSIX `compile.sh`/`run.sh` compatible with macOS and Linux. Quote paths, allow a
+`CXX` compiler executable override, and propagate failure status. Never include
+`.out` files (including sample answers and uppercase variants) in public
+attachments, ZIPs or explicit Polygon attachment exports. Keep expected answers
+in private test directories.
+
+Run helpers inherit terminal stdin for user-typed testcases; never automatically redirect an input file. File redirection is an explicit caller action.
+
+Push and commit now print tagged progress; JSON mode sends progress to stderr.
+Push caches successful component fingerprints under `.polyman/cache/push.json`
+without skipping local verification. Failed test replacement/scoring is retried
+as a unit. Use `polyman remote push . --all --yes --force` to bypass reuse,
+especially after uncommitted browser edits that leave Polygon's revision and
+modified flag unchanged. Attachment/generator publication remains explicit.
+
+## Judge operating system and requested platform tests
+
+- **Linux is the default grader/judge target.** Compile and run native Linux tests, including exact exported models, process exit codes, checker results, constructor/I/O protections and sandbox-friendly capture creation.
+- Do not run Windows tests, cross-compilers, Wine or Windows API-shim simulations unless the user explicitly requests Windows testing. Do not install or search for a Windows toolchain by default, and do not report missing Windows coverage as a blocker for Linux graders.
+- **Local contestant attachments:** whenever compile/run helpers are provided, include `compile.bat` and `run.bat` for Windows, plus portable `compile.sh` and `run.sh` for Linux/macOS. Keep public sample graders/headers compatible with these local helpers.
+- **Official server graders:** run on Linux. Server `.bat` helpers and Windows-specific server-grader implementations are not required. Build and test the private judge on Linux; do not infer server requirements from the contestant attachment platforms.
+- Providing local `.bat` files does not authorize Windows server-grader testing. Windows-specific tests remain opt-in only.

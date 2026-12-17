@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Mock, MockedFunction, MockInstance } from 'vitest';
-import { spawn } from 'child_process';
+import { spawnSync } from 'child_process';
 import os from 'os';
 import execa from 'execa';
 import { CommandExecutor } from '../src/executor';
@@ -17,7 +17,7 @@ vi.mock('execa', () => ({
 }));
 
 vi.mock('child_process', () => ({
-  spawn: vi.fn(),
+  spawnSync: vi.fn(),
 }));
 
 vi.mock('../src/formatter', () => ({
@@ -115,7 +115,7 @@ const createMockSubprocess = (
 describe('CommandExecutor', () => {
   let executor: CommandExecutor;
   let mockExeca: MockedFunction<typeof execa>;
-  let mockSpawn: MockedFunction<typeof spawn>;
+  let mockSpawn: MockedFunction<typeof spawnSync>;
 
   const originalPlatform = process.platform;
 
@@ -123,7 +123,7 @@ describe('CommandExecutor', () => {
     vi.clearAllMocks();
     executor = new CommandExecutor();
     mockExeca = vi.mocked(execa);
-    mockSpawn = vi.mocked(spawn);
+    mockSpawn = vi.mocked(spawnSync);
     Object.defineProperty(process, 'platform', { value: 'linux' });
     vi.spyOn(process, 'kill').mockImplementation(() => true);
   });

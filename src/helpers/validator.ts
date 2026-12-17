@@ -26,7 +26,8 @@ import {
 import { DEFAULT_TIMEOUT, DEFAULT_MEMORY_LIMIT } from './utils';
 import { fmt } from '../formatter';
 import { LimitExceededError, PolymanError } from '../errors';
-import { getTestIndicesForGroup } from './testset';
+import { getResolvedTests, getTestIndicesForGroup } from './testset';
+import { quoteShellArgument } from './shell';
 import { report } from '../report';
 
 function errorText(error: unknown): string {
@@ -84,11 +85,16 @@ async function runValidator(
   execCommand: string,
   testFilePath: string,
   expectedVerdict: ValidatorVerdict,
-  observe?: (actual: ValidatorVerdict, message: string) => void
+  observe?: (actual: ValidatorVerdict, message: string) => void,
+  context: { testset?: string; group?: string } = {}
 ) {
+  const args = [
+    ...(context.testset !== undefined ? ['--testset', context.testset] : []),
+    ...(context.group !== undefined ? ['--group', context.group] : []),
+  ];
   let didCatchInvalid = false;
   await executor.executeWithRedirect(
-    execCommand,
+    [execCommand, ...args.map(quoteShellArgument)].join(' '),
     {
       timeout: DEFAULT_TIMEOUT,
       memoryLimitMB: DEFAULT_MEMORY_LIMIT,
@@ -129,6 +135,27 @@ async function runValidator(
   }
 }
 
+/** Pass each test's actual group to testlib's validator.group(). The script
+ * is expanded once per call, not once per test. */
+function validationContexts(testsetName: string) {
+  const config = readConfigFile();
+  const testset = config?.testsets?.find(t => t.name === testsetName);
+  const groups = new Map<number, string | undefined>(
+    testset
+      ? getResolvedTests(testset, config.generators ?? [], process.cwd()).map(
+          test => [test.index, test.group]
+        )
+      : []
+  );
+  return (index: number) => {
+    const group = groups.get(index);
+    return {
+      testset: testsetName,
+      ...(group !== undefined ? { group } : {}),
+    };
+  };
+}
+
 /**
  * Validates a single test in a testset.
  *
@@ -164,7 +191,13 @@ export async function validateSingleTest(
     }
 
     try {
-      await runValidator(compiledPath, testFilePath, 'VALID');
+      await runValidator(
+        compiledPath,
+        testFilePath,
+        'VALID',
+        undefined,
+        validationContexts(testsetName)(testIndex)
+      );
       report.recordValidatedTest({
         testset: testsetName,
         index: testIndex,
@@ -226,10 +259,17 @@ export async function validateTestset(
       throw new Error(`No test files found in testset: ${testsetName}`);
     }
 
+    const contextOf = validationContexts(testsetName);
     for (const { testFile, index } of tests) {
       const testFilePath = path.join(testsDir, testFile);
       try {
-        await runValidator(compiledPath, testFilePath, 'VALID');
+        await runValidator(
+          compiledPath,
+          testFilePath,
+          'VALID',
+          undefined,
+          contextOf(index)
+        );
         report.recordValidatedTest({
           testset: testsetName,
           index,
@@ -294,10 +334,19 @@ export async function validateGroup(
       throw new Error(`No tests found in group "${groupName}"`);
     }
 
+    const contextOf = validationContexts(testset.name);
     for (const testIndex of groupIndices) {
       const testFilePath = path.join(testsDir, `test${testIndex}.txt`);
       try {
-        await runValidator(compiledPath, testFilePath, 'VALID');
+        await runValidator(
+          compiledPath,
+          testFilePath,
+          'VALID',
+          undefined,
+          groupName === 'all'
+            ? contextOf(testIndex)
+            : { testset: testset.name, group: groupName }
+        );
         report.recordValidatedTest({
           testset: testset.name,
           group: groupName,
@@ -451,7 +500,13 @@ async function makeValidatorTests(testsFilePath: string) {
       'validator_tests',
       `test${index + 1}.txt`
     );
-    fs.writeFileSync(testFilePath, test.input);
+    // Generated tests have CRLF on Windows, and testlib's strict EOLN wants that.
+    fs.writeFileSync(
+      testFilePath,
+      process.platform === 'win32'
+        ? test.input.replace(/\r?\n/g, '\r\n')
+        : test.input
+    );
   }
 }
 
@@ -475,7 +530,8 @@ export async function runValidatorTests(validator: LocalValidator) {
     const validatorTests = await parseValidatorTests(validator.testsFilePath!);
     const testsDir = path.resolve(process.cwd(), 'validator_tests');
 
-    for (const [index, { expectedVerdict }] of validatorTests.entries()) {
+    for (const [index, test] of validatorTests.entries()) {
+      const { expectedVerdict } = test;
       const testFileDir = path.join(testsDir, `test${index + 1}.txt`);
       let actual = 'ERROR';
       let detail = '';
@@ -487,6 +543,10 @@ export async function runValidatorTests(validator: LocalValidator) {
           (verdict, message) => {
             actual = verdict;
             detail = message;
+          },
+          {
+            ...(test.testset !== undefined ? { testset: test.testset } : {}),
+            ...(test.group !== undefined ? { group: test.group } : {}),
           }
         );
         report.recordSelfTestCase({
