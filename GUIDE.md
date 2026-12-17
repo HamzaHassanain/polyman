@@ -2343,8 +2343,9 @@ Testcase uploads are manual by default. Local generators still create and verify
 the inputs; Polyman exports the resolved cases as `.in` files with the same indices,
 groups, points, and dependencies. Generator programs and scripts stay local.
 `--all` preserves this default. Only an explicit `--generators` uploads generators
-and uses their scripts with `--tests` or `--all`. Read-only previews need locally
-generated inputs; run `polyman generate --all` first if they are missing.
+and uses their scripts with `--tests` or `--all`. Read-only previews (`remote diff`, `--dry-run`, pushes without tests) skip
+inputs that are not generated yet and warn; a push that uploads tests needs them,
+so run `polyman generate --all` first.
 
 Before a real source/test upload, Polyman automatically runs `verify --json`
 (regeneration, input validation, solution tag checks), followed by configured

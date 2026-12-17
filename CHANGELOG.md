@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Fix: a bare `interactive: true` stays a standard task; read-only remote
+  previews no longer need generated inputs; collection pull keeps local task
+  settings (taskType, graders, group scoring, generator scripts); group policies
+  are only forced on groups with points; exported interactors keep testlib's
+  `quitf` and default to full score; interactive judging no longer caps the
+  exchange size; large compiler warnings no longer fail the push compile check;
+  validation expands the generator script once per run; `OK` solutions must pass
+  every test; `minimum` group scoring warns that Polygon scores it all-or-nothing.
+
 - Add tagged push/commit progress and successful-section push caching, including
   coherent test replacement/scoring retries, JSON cached actions and `--force`.
 
