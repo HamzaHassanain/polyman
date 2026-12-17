@@ -1,8 +1,8 @@
 # Notes Regarding Windows Users
 
-## When using this project on Windows, please be aware of the following considerations:
+## When using this project on Windows, please be aware of the following considerations
 
-### Line Endings:
+### Line Endings
 
 Windows uses different line endings (CRLF) compared to Unix-based systems (LF). Ensure your text editor is configured to handle line endings appropriately to avoid issues in scripts and configuration files.
 
@@ -46,7 +46,7 @@ We always use Unix-style line endings (LF) in the `TUTORIAL.md` file to maintain
 
 **PLEASE REPORT ANY ISSUES YOU ENCOUNTER WHILE USING THIS PROJECT ON WINDOWS. YOUR FEEDBACK IS VALUABLE TO US!**
 
-### File Paths:
+### File Paths
 
 Windows uses backslashes (`\`) for file paths, while Unix-based systems use forward slashes (`/`). Be cautious when specifying file paths in scripts or configuration files to ensure compatibility.
 
@@ -56,7 +56,7 @@ Windows uses backslashes (`\`) for file paths, while Unix-based systems use forw
 }
 ```
 
-### Solutions, Validators, Generators, and Checkers That Exceed The Time Limit:
+### Solutions, Validators, Generators, and Checkers That Exceed The Time Limit
 
 I had a hard time trying to ensure the proper cleanup of the processes terminated due to time limit exceeded on Windows,
 Most of the time, you will find that the processes are not being killed properly, leading to resource leaks and other unexpected behavior.
@@ -79,10 +79,18 @@ If you face compilation errors that you are sure are not related to your code, t
 
 I found no way to disable the automatic update of the checker, so it will give you a warning (when useing a standard checker). You may need to consider doing that manually if you want to avoid that warning.
 
-## Notes Regarding The Validators new line.
+## Notes Regarding The Validators new line
 
 Please keep in mind that on Windows, the new line character is represented by a carriage return followed by a line feed (`\r\n`), while on Unix-based systems, it is represented by just a line feed (`\n`). Also keep in mind that some code editors will use `\n` even on Windows.
 
 So when you write a manual test case for your validator, make sure to use the correct new line character based on the operating system you are using.
 
 Best option is to use the windows Text Editor (the built-in one) to write your test cases, as it will use the correct new line characters for your OS.
+
+### What `remote push` and `remote pull` do with these line endings
+
+Polygon stores validator and checker test text with CRLF line endings and no trailing newline.
+
+- On Linux and macOS, polyman converts the text to CRLF when it pushes and back to LF when it pulls. You can write your tests with plain `\n`.
+- On Windows, polyman sends and stores the text as it is, so the CRLF rule above applies to what you write.
+- Blank lines in these tests are kept in both directions. They are test data, so polyman never collapses a run of them.
