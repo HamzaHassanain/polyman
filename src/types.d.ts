@@ -289,6 +289,41 @@ interface RenderStatements {
   tutorials: RenderedStatement[];
 }
 
+// ==================== Issues ====================
+
+type IssueType = 'DISCUSSION' | 'ENHANCEMENT' | 'BUG';
+type IssueStatus = 'OPENED' | 'REOPENED' | 'CLOSED';
+
+interface IssueComment {
+  author: string;
+  html: string;
+  creationTimeSeconds: number;
+  status?: IssueStatus;
+  type?: IssueType;
+  assignee?: string;
+}
+
+/** `html` is the sanitized HTML Polygon stores; the original Markdown is not kept. */
+interface Issue {
+  id: number;
+  type: IssueType;
+  status: IssueStatus;
+  author: string;
+  assignee?: string;
+  html: string;
+  creationTimeSeconds: number;
+  modificationTimeSeconds: number;
+  comments: IssueComment[];
+}
+
+/** Fields of `problem.updateIssue`; an empty `assignee` removes the assignee. */
+interface IssueUpdate {
+  comment?: string;
+  status?: 'CLOSED' | 'REOPENED';
+  type?: IssueType;
+  assignee?: string;
+}
+
 // ==================== Invocations ====================
 
 /** Runs of solutions on tests of a testset (Invocations page or package verification). */
@@ -1561,6 +1596,11 @@ export {
 
 export default ConfigFile;
 export type {
+  Issue,
+  IssueComment,
+  IssueStatus,
+  IssueType,
+  IssueUpdate,
   ProblemAccess,
   RenderResult,
   RenderedStatement,

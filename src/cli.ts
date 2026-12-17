@@ -37,6 +37,8 @@ import {
   remoteNoteAction,
   remoteAccessesAction,
   remoteRenderAction,
+  remoteIssuesAction,
+  type IssueOperation,
   type StressOperation,
   remotePackageProblemAction,
   cacheStatusAction,
@@ -793,6 +795,44 @@ remote
       options: { set?: string; clear?: boolean; json?: boolean }
     ) => {
       await remoteNoteAction(target, options);
+    }
+  );
+
+/**
+ * Command: remote issues <target> <operation> [issue-id]
+ * Problem issues. add and update send emails and are never retried.
+ * @example
+ * polyman remote issues ./p list
+ * polyman remote issues ./p add --type BUG --content "Sample 2 is wrong"
+ * polyman remote issues ./p update 7 --comment "Fixed" --status CLOSED
+ * */
+remote
+  .command('issues <target> <operation> [issue-id]')
+  .description('Problem issues: list | show <id> | add | update <id>')
+  .option('--type <type>', 'DISCUSSION, ENHANCEMENT or BUG')
+  .option('--content <markdown>', 'add: issue text, up to 16384 characters')
+  .option('--comment <markdown>', 'update: comment text')
+  .option('--status <status>', 'update: CLOSED or REOPENED')
+  .option(
+    '--assignee <login>',
+    'add/update: assignee ("" removes it on update)'
+  )
+  .option(...jsonOption)
+  .action(
+    async (
+      target: string,
+      operation: string,
+      id: string | undefined,
+      options: Parameters<typeof remoteIssuesAction>[3]
+    ) => {
+      if (!['list', 'show', 'add', 'update'].includes(operation))
+        throw new PolymanError(`Unknown issues operation: ${operation}`, 2);
+      await remoteIssuesAction(
+        target,
+        operation as IssueOperation,
+        id,
+        options
+      );
     }
   );
 

@@ -2084,6 +2084,75 @@ describe('actions.ts', () => {
     });
   });
 
+  describe('remoteIssuesAction', () => {
+    const sdk = { getIssues: vi.fn(), addIssue: vi.fn(), updateIssue: vi.fn() };
+    beforeEach(() => {
+      for (const fn of Object.values(sdk)) fn.mockReset();
+      vi.mocked(steps.stepReadCredentials).mockReturnValue({} as any);
+      vi.mocked(steps.stepInitializeSDK).mockReturnValue(sdk as any);
+      vi.mocked(steps.stepGetProblemId).mockReturnValue(7);
+    });
+
+    it('rejects bad input before touching credentials or sending a write', async () => {
+      for (const [op, id, opts] of [
+        ['add', undefined, { content: 'x' }],
+        ['add', undefined, { type: 'BUG', content: ' ' }],
+        ['add', '3', { type: 'BUG', content: 'x' }],
+        ['update', undefined, { comment: 'x' }],
+        ['update', '3', {}],
+        ['update', '3', { status: 'OPENED' }],
+        ['show', 'x', {}],
+      ] as const)
+        await expect(
+          actions.remoteIssuesAction('7', op, id, opts)
+        ).rejects.toThrow(PolymanError);
+      expect(steps.stepReadCredentials).not.toHaveBeenCalled();
+      expect(sdk.addIssue).not.toHaveBeenCalled();
+      expect(sdk.updateIssue).not.toHaveBeenCalled();
+    });
+
+    it('creates an issue and updates one with only the given changes', async () => {
+      sdk.addIssue.mockResolvedValue({ id: 9 });
+      sdk.updateIssue.mockResolvedValue({ id: 9, status: 'CLOSED' });
+      await actions.remoteIssuesAction('7', 'add', undefined, {
+        type: 'bug',
+        content: 'broken',
+      });
+      await actions.remoteIssuesAction('7', 'update', '9', {
+        status: 'closed',
+        assignee: '',
+      });
+      expect(sdk.addIssue).toHaveBeenCalledWith(7, {
+        type: 'BUG',
+        content: 'broken',
+      });
+      expect(sdk.updateIssue).toHaveBeenCalledWith(7, 9, {
+        status: 'CLOSED',
+        assignee: '',
+      });
+    });
+
+    it('tells the user to list issues after a Polygon failure on a write', async () => {
+      sdk.addIssue.mockRejectedValue(new PolymanError('lost', 4));
+      const error = await failure(
+        actions.remoteIssuesAction('7', 'add', undefined, {
+          type: 'BUG',
+          content: 'x',
+        })
+      );
+      expect(error).toMatchObject({ exitCode: 4 });
+      expect((error as PolymanError).hint).toMatch(/list/);
+      expect(sdk.addIssue).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows one issue and reports an unknown id', async () => {
+      sdk.getIssues.mockResolvedValue([]);
+      await expect(
+        actions.remoteIssuesAction('7', 'show', '5')
+      ).rejects.toThrow(/not found/);
+    });
+  });
+
   describe('remoteInvocationsAction', () => {
     const sdk = { getInvocations: vi.fn(), getInvocation: vi.fn() };
     beforeEach(() => {

@@ -8,6 +8,9 @@
 import * as crypto from 'crypto';
 import { PolymanError } from './errors';
 import type {
+  Issue,
+  IssueType,
+  IssueUpdate,
   ProblemAccess,
   RenderStatements,
   Invocation,
@@ -153,6 +156,7 @@ const RETRYABLE_METHODS: ReadonlySet<string> = new Set([
   'problem.stresses',
   'problem.invocations',
   'problem.accesses',
+  'problem.issues',
   'problem.note',
   'problem.saveNote', // sets the same value
   'problem.invocation',
@@ -898,6 +902,59 @@ export class PolygonSDK {
   async getAccesses(problemId: number, pin?: string): Promise<ProblemAccess[]> {
     return this.request<ProblemAccess[]>('problem.accesses', {
       problemId,
+      ...(pin && { pin }),
+    });
+  }
+
+  /** All issues with their comments, newest change first. Available to translators. */
+  async getIssues(problemId: number, pin?: string): Promise<Issue[]> {
+    return this.request<Issue[]>('problem.issues', {
+      problemId,
+      ...(pin && { pin }),
+    });
+  }
+
+  /**
+   * Creates an issue and notifies people by email. Not retryable: after a lost
+   * response read `getIssues` before trying again, or the issue is duplicated.
+   */
+  async addIssue(
+    problemId: number,
+    issue: { type: IssueType; content: string; assignee?: string },
+    pin?: string
+  ): Promise<Issue> {
+    return this.request<Issue>('problem.addIssue', {
+      problemId,
+      ...issue,
+      ...(pin && { pin }),
+    });
+  }
+
+  /**
+   * Changes an issue and/or adds a comment; every success adds a history
+   * entry and sends emails. Not retryable, for the same reason as `addIssue`.
+   * It needs a non-blank comment or at least one change.
+   */
+  async updateIssue(
+    problemId: number,
+    issueId: number,
+    update: IssueUpdate,
+    pin?: string
+  ): Promise<Issue> {
+    if (
+      !update.comment?.trim() &&
+      update.status === undefined &&
+      update.type === undefined &&
+      update.assignee === undefined
+    )
+      throw new PolymanError(
+        'An issue update needs a comment or at least one change',
+        2
+      );
+    return this.request<Issue>('problem.updateIssue', {
+      problemId,
+      issueId,
+      ...update,
       ...(pin && { pin }),
     });
   }

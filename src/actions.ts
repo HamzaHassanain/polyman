@@ -1,4 +1,12 @@
 import { parseBatchSize } from './helpers/remote/batch';
+import {
+  checkText,
+  issueDetail,
+  issueLine,
+  parseIssueId,
+  parseIssueStatus,
+  parseIssueType,
+} from './helpers/remote/issues';
 import type { PolygonSDK } from './polygon';
 import {
   collectionManifest,
@@ -2787,6 +2795,121 @@ export const remoteRenderAction = async (
         );
     }
   );
+
+export type IssueOperation = 'list' | 'show' | 'add' | 'update';
+
+/**
+ * Problem issues (`polyman remote issues <target> <operation> [id]`).
+ * Issues live at problem level, not in the working copy, and every add or
+ * update sends emails and cannot be undone. Nothing here retries a write: if
+ * the answer is lost, list the issues before trying again.
+ */
+export const remoteIssuesAction = async (
+  target: string,
+  operation: IssueOperation,
+  id?: string,
+  options: {
+    type?: string;
+    content?: string;
+    comment?: string;
+    status?: string;
+    assignee?: string;
+    json?: boolean;
+  } = {}
+): Promise<void> => {
+  // Everything is checked before credentials or the network are touched.
+  const issueId =
+    operation === 'show' || operation === 'update'
+      ? parseIssueId(id)
+      : undefined;
+  if ((operation === 'list' || operation === 'add') && id !== undefined)
+    throw new PolymanError(`${operation} takes no issue id`, 2);
+  const type =
+    options.type !== undefined ? parseIssueType(options.type) : undefined;
+  const status =
+    options.status !== undefined ? parseIssueStatus(options.status) : undefined;
+  if (operation === 'add') {
+    if (options.content === undefined || type === undefined)
+      throw new PolymanError('add needs --type and --content', 2);
+    checkText('--content', options.content, true);
+  }
+  if (operation === 'update') {
+    if (options.comment !== undefined)
+      checkText('--comment', options.comment, false);
+    if (
+      !options.comment?.trim() &&
+      !type &&
+      !status &&
+      options.assignee === undefined
+    )
+      throw new PolymanError(
+        'update needs --comment or a change (--status, --type, --assignee)',
+        2
+      );
+  }
+  await runRemote(
+    'remote issues',
+    '🐞 POLYGON ISSUES',
+    target,
+    options.json,
+    async (sdk, problemId) => {
+      const lost = (error: unknown): never => {
+        if (error instanceof PolymanError && error.exitCode === 4)
+          throw new PolymanError(
+            error.message,
+            4,
+            'The issue may have been saved. Run "remote issues <target> list" before trying again.',
+            { cause: error }
+          );
+        throw error;
+      };
+      if (operation === 'list') {
+        const issues = await sdk.getIssues(problemId);
+        for (const i of issues) fmt.info(`  ${issueLine(i)}`);
+        if (issues.length === 0) fmt.info('  No issues');
+      } else if (operation === 'show') {
+        const found = (await sdk.getIssues(problemId)).find(
+          i => i.id === issueId
+        );
+        if (!found) throw new PolymanError(`Issue ${issueId} not found`, 2);
+        for (const line of issueDetail(found)) fmt.info(`  ${line}`);
+      } else if (operation === 'add') {
+        const added = await sdk
+          .addIssue(problemId, {
+            type: type!,
+            content: options.content!,
+            ...(options.assignee ? { assignee: options.assignee } : {}),
+          })
+          .catch(lost);
+        fmt.info(`  Created issue #${added.id}`);
+        report.addAction({
+          component: 'issue',
+          name: String(added.id),
+          action: 'create',
+          ok: true,
+        });
+      } else {
+        const updated = await sdk
+          .updateIssue(problemId, issueId!, {
+            ...(options.comment !== undefined && { comment: options.comment }),
+            ...(status && { status }),
+            ...(type && { type }),
+            ...(options.assignee !== undefined && {
+              assignee: options.assignee,
+            }),
+          })
+          .catch(lost);
+        fmt.info(`  Updated issue #${updated.id}: ${updated.status}`);
+        report.addAction({
+          component: 'issue',
+          name: String(updated.id),
+          action: 'update',
+          ok: true,
+        });
+      }
+    }
+  );
+};
 
 export type StressOperation =
   'list' | 'save' | 'delete' | 'run' | 'cancel' | 'add-test';

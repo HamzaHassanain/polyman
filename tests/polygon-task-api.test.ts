@@ -333,3 +333,59 @@ it('sends note, access and render calls with the documented parameters', async (
     ['problem.renderStatements', { problemId: '1', includeContent: 'true' }],
   ]);
 });
+
+describe('issue API', () => {
+  const setup = () => {
+    const fetch = vi.fn().mockResolvedValue({
+      text: () => Promise.resolve('{"status":"OK","result":[]}'),
+      json: () => Promise.resolve({ status: 'OK', result: [] }),
+    });
+    vi.stubGlobal('fetch', fetch);
+    return {
+      fetch,
+      sdk: new PolygonSDK({ apiKey: 'test', apiSecret: 'test' }),
+    };
+  };
+
+  it('sends the documented parameters', async () => {
+    const { fetch, sdk } = setup();
+    await sdk.getIssues(1);
+    await sdk.addIssue(1, { type: 'BUG', content: 'broken' });
+    await sdk.updateIssue(1, 5, { status: 'CLOSED', assignee: '' });
+    const sent = fetch.mock.calls.map(c => {
+      const [url, init] = c as [string, { body: URLSearchParams }];
+      const params = Object.fromEntries(init.body);
+      for (const key of ['apiKey', 'time', 'apiSig']) delete params[key];
+      return [url.split('/').pop(), params];
+    });
+    expect(sent).toEqual([
+      ['problem.issues', { problemId: '1' }],
+      ['problem.addIssue', { problemId: '1', type: 'BUG', content: 'broken' }],
+      [
+        'problem.updateIssue',
+        { problemId: '1', issueId: '5', status: 'CLOSED', assignee: '' },
+      ],
+    ]);
+  });
+
+  it('refuses an empty update before any request', async () => {
+    const { fetch, sdk } = setup();
+    await expect(sdk.updateIssue(1, 5, {})).rejects.toThrow(
+      /comment or at least one/
+    );
+    await expect(sdk.updateIssue(1, 5, { comment: '  ' })).rejects.toThrow(
+      /comment or at least one/
+    );
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('never repeats an issue write after a lost response', async () => {
+    const { fetch, sdk } = setup();
+    fetch.mockRejectedValue(new Error('connection lost'));
+    await expect(
+      sdk.addIssue(1, { type: 'BUG', content: 'x' })
+    ).rejects.toThrow();
+    await expect(sdk.updateIssue(1, 5, { comment: 'x' })).rejects.toThrow();
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+});
