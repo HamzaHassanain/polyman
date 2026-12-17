@@ -124,7 +124,7 @@ Each helper module owns a single domain. Function-level documentation is on Type
 - **`src/helpers/testlib-download.ts`** — Downloads `testlib.h` or installs local `testlib.h` and optional `genlib.h` with `--from`.
 - **`src/helpers/testset.ts`** — Testset and group resolution: given filters from CLI options, returns the matching testsets, groups, and indices.
 - **`src/helpers/script-parser.ts`** — Parses Polygon-format generation scripts (`gen [args] > N|$|{indices}`, FreeMarker comments and `<#list>` loops, `<#-- @group X -->` headers) and resolves them, together with `manualTests[]`, into a flat list of test-production instructions with concrete indices.
-- **`src/helpers/remote/`** — Polygon integration. `pulling.ts` and `pushing.ts` implement the per-component download/upload steps; `utils.ts` handles credentials, line-ending normalization, and problem-id extraction; `viewer.ts` formats `polyman remote view` output.
+- **`src/helpers/remote/`** — Polygon integration. `pulling.ts` and `pushing.ts` implement the per-component download/upload steps; `utils.ts` handles credentials, line-ending normalization, and problem-id extraction; `viewer.ts` formats `polyman remote view` output; `stress.ts`, `invocations.ts` and `issues.ts` hold the option parsing and display for `remote stress`, `remote invocations` and `remote issues`; `test-text.ts` converts validator/checker test text to and from Polygon's CRLF without collapsing blank lines.
 
 For function-level docs see TypeDoc at https://hamzahassanain.github.io/polyman/ (or run `npm run docs` locally).
 
@@ -474,7 +474,16 @@ Retryable methods are listed explicitly in the SDK. Eligible transient
 failures get up to four total attempts with delays between retries. The SDK
 honors bounded `Retry-After` delays where available. Definitive Polygon failures
 return an error. Problem creation, commit, and package build are outside the
-retry allowlist.
+retry allowlist. Writes whose repetition is visible or harmful (stress, issues
+and deletes) are not on the list either, and
+the delete, stress and issue callers tell the user to read the current state before
+trying again.
+
+PIN rejections are latched per SDK instance: the first "Pin is incorrect" or
+"Too many incorrect pin attempts" answer to a request that carried no PIN makes
+every later request fail immediately with a `PolymanError` (exit code 3), without
+sending anything. Polygon counts wrong PINs per user and PIN code, so repeating
+the call would only move the user toward the lockout.
 
 ### API Authentication
 

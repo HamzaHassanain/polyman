@@ -2422,7 +2422,35 @@ polyman remote push ./my-problem --all
 | Dry run | `-d, --dry-run` | Compare with Polygon without uploading |
 | Batch size | `--batch-size <int>` | Cap simultaneous problem jobs, default 1 |
 | Force | `--force` | Bypass reuse of successful push sections |
+| Prune | `--prune` | With `--solutions`: delete remote solutions missing from `Config.json` |
 | Materials | `--attachments` | Explicitly request public material upload through the CLI |
+
+#### Polygon-only settings in Config.json
+
+These optional fields are sent to Polygon only when present (an explicit `false`
+is sent), and `remote pull` writes them back. They do not affect local runs.
+
+| Where | Field | Polygon parameter |
+|-------|-------|-------------------|
+| top level | `wellFormed` | `problem.updateInfo` |
+| top level | `useInteractionLogInExampleTests` | `problem.updateInfo` (kept on pull only for interactive problems) |
+| `statements.<lang>` | `showInReview` | `problem.saveStatement` |
+| `statements.<lang>` | `showCautionsAndGrammaticalFixes` | `problem.saveStatement` |
+| manual test | `interactionLogForStatements` | `problem.saveTest` (`testInteractionLogForStatements`), the interaction log text shown in the statement |
+
+#### Pruning remote solutions
+
+```bash
+polyman remote push . --solutions --prune
+```
+
+After the solutions upload, polyman lists the remote solutions and deletes those
+whose file name (the base name of `source`) is not in `Config.json`. It prints each
+name before deleting it. Nothing is deleted when any solution failed to upload,
+when `Config.json` lists no solutions, or when the remote list cannot be read.
+A failed delete is reported and the others continue. Deletes are never retried.
+Only solutions are pruned; stale files, statement resources and checker or
+validator tests stay on Polygon.
 
 #### Creating the Polygon problem headlessly
 
@@ -2574,6 +2602,11 @@ polyman remote commit ./my-problem "Added edge case tests"
 2. Commits all pending changes on Polygon
 3. Creates a new revision with your commit message
 
+**Cautions:** `polyman remote commit <id> "msg" --cautions` first prints Polygon's
+cautions for the working copy (`HARD`/`SOFT` warnings and package-readiness issues).
+It is advisory: a `HARD` caution or a failed lookup never blocks the commit. It is
+opt-in because it is one more API call per commit.
+
 **Best Practices:**
 
 - Write descriptive commit messages
@@ -2662,6 +2695,77 @@ is reported in manifest order.
 - Simple problems: 1-3 minutes
 - Complex problems with many tests: 5-10 minutes
 - Full packages: 10-15 minutes
+
+---
+
+### Stress, Invocations, Issues and Other Polygon Tools
+
+All accept `--json` like the other remote commands. `<target>` is a Polygon ID or a
+problem directory.
+
+#### Stress
+
+```bash
+polyman remote stress <target> list
+polyman remote stress <target> save --pattern "gen 10 [5..100]" --solutions wa.cpp [--index N] \
+  [--total-time 30000] [--time-limit ms] [--memory-limit mb] [--testset t] [--group g] \
+  [--description text] [--ignore-validators]
+polyman remote stress <target> run [--indices 1,3] [--wait]
+polyman remote stress <target> cancel [--indices 1,3]
+polyman remote stress <target> delete --index N
+polyman remote stress <target> add-test --index N --testset tests
+```
+
+Stresses live on the Polygon working copy, so `remote commit` publishes them.
+Nothing runs, cancels or deletes unless named; `run` and `cancel` act on all
+stresses only when `--indices` is omitted. `run` starts the runs and returns;
+`--wait` polls up to 10 minutes. A run is reported as `COUNTERTEST FOUND` only
+when Polygon returned a countertest. A finished run without one means nothing was
+found within the time limit, which does not prove the solutions correct.
+`--total-time` must be 5000, 15000, 30000, 60000, 90000 or 120000. Writes are
+never retried: after a lost response, run `list` before trying again.
+
+#### Invocations
+
+```bash
+polyman remote invocations <target>                # newest first
+polyman remote invocations <target> --package 12   # one package's verification runs
+polyman remote invocations <target> 345            # verdict counts per solution
+```
+
+Read-only. A single invocation shows each solution's verdict counts and the tests
+where a run violates its tag, and says so when results are incomplete.
+
+#### Issues
+
+```bash
+polyman remote issues <target> list
+polyman remote issues <target> show 7
+polyman remote issues <target> add --type BUG --content "Sample 2 is wrong" [--assignee login]
+polyman remote issues <target> update 7 --comment "Fixed" [--status CLOSED|REOPENED] [--type T] [--assignee ""]
+```
+
+Issues are stored on the problem, not in the working copy. `add` and `update` take
+effect at once, send emails and are never retried: if the answer is lost, run
+`list` before trying again. Content and comments are Markdown up to 16384
+characters; an update needs a comment or at least one change.
+
+#### Note, access list and rendering
+
+```bash
+polyman remote note <target> [--set "text" | --clear]   # up to 50 characters, saved at once
+polyman remote accesses <target>                        # direct access entries, read-only
+polyman remote render <target>                          # exits 1 if any HTML or PDF render fails
+```
+
+`render` can take up to four minutes and lists every render before reporting
+failures. `accesses` needs `WRITE` or `OWNER` access.
+
+#### PIN-protected problems
+
+Polyman cannot send a PIN. The first "Pin is incorrect" or lockout answer stops
+every later call (exit code 3), because Polygon locks a PIN code after 20 wrong
+attempts in an hour. Work on such a problem in the web interface or remove its PIN.
 
 ---
 

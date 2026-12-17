@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- Add Polygon settings that were never sent: `wellFormed` and
+  `useInteractionLogInExampleTests` (top level), `showInReview` and
+  `showCautionsAndGrammaticalFixes` (per statement language) and
+  `interactionLogForStatements` (per manual test). They are pushed only when
+  set, including `false`, and `remote pull` writes them back.
+- Add `remote push --solutions --prune`, which deletes remote solutions missing
+  from `Config.json` after a fully successful solutions upload. Delete calls
+  for solutions, files, validator/checker tests and statement resources exist
+  in the SDK and are never retried.
+- Add `remote commit --cautions` (advisory Polygon cautions before the commit),
+  `remote stress`, `remote invocations`, `remote issues`, `remote note`,
+  `remote accesses` and `remote render`. Writes to Polygon (stress, issues,
+  note) are never retried automatically.
+- Fix: validator and checker test text keeps runs of blank lines on push and
+  pull (they were collapsed on Linux and macOS).
+- The first "Pin is incorrect" or lockout answer now stops every later call on
+  that SDK instance, so a pinned problem cannot use up Polygon's 20-attempt
+  limit. Polyman still cannot send a PIN.
+
 - Fix: a bare `interactive: true` stays a standard task; read-only remote
   previews no longer need generated inputs; collection pull keeps local task
   settings (taskType, graders, group scoring, generator scripts); group policies

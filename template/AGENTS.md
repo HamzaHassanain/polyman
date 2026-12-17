@@ -14,6 +14,13 @@ Keep exact-empty checker cases locally tested; they are reported as local-only
 on upload. Set `skipDuplicatedTestsValidation: true` only for intentional repeated
 inputs; otherwise fix duplicates before pushing.
 
+Polygon-only settings (`wellFormed`, `useInteractionLogInExampleTests`, statement
+`showInReview`/`showCautionsAndGrammaticalFixes`, manual-test
+`interactionLogForStatements`) are optional and sent only when set. `remote push
+--solutions --prune` deletes remote solutions missing from `Config.json`; use it
+only when asked. Polygon stress, issue and note writes are never retried: list
+the current state before repeating one.
+
 Upload verified testcase inputs as manual `.in` files by default. Keep generator
 programs and generation scripts local unless their upload is explicitly requested.
 `--all` excludes generators; `--generators` explicitly opts in. Preserve local

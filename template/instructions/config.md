@@ -119,6 +119,10 @@ These extensions are for local judging and currently cannot be pushed to Polygon
 `skipDuplicatedTestsValidation` defaults to false. Set it to true only when repeated
 inputs are intentional (for example, more required trials than distinct values in
 a tiny subtask). Polyman maps it to Polygon's problem setting before uploading tests.
+Optional Polygon-only fields, sent only when set (an explicit `false` is sent):
+top-level `wellFormed` and `useInteractionLogInExampleTests`, per statement
+language `showInReview` and `showCautionsAndGrammaticalFixes`, and per manual test
+`interactionLogForStatements` (interaction log text for the statement).
 Accidental duplicates must be fixed. Real source/test pushes run local verification
 and configured checker/validator self-tests automatically before remote writes;
 exact-empty checker cases remain local with an explicit upload warning.

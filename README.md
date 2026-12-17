@@ -221,7 +221,11 @@ Full chapter: [GUIDE.md - Chat (AI agent)](GUIDE.md#chat-ai-agent), with the key
 | `polyman remote push <dir> --dry-run`    | Same, but upload nothing |
 | `polyman remote diff <dir>`              | Show what a push would change |
 | `polyman remote view <id>`               | Show problem details |
-| `polyman remote commit <id> "msg"`       | Commit changes       |
+| `polyman remote commit <id> "msg"`       | Commit changes (`--cautions` prints Polygon's warnings first) |
+| `polyman remote stress <id> <op>`        | List, save, run, cancel stresses; add a countertest |
+| `polyman remote invocations <id> [n]`    | List invocations or summarise one |
+| `polyman remote issues <id> <op>`        | List, show, add, update issues |
+| `polyman remote note <id>` / `accesses <id>` / `render <id>` | Problem note, access list, render statements |
 | `polyman remote package <id> <type>`     | Build package        |
 
 `<id>` is a Polygon problem ID or a problem directory whose `Config.json` has `problemId`, so `polyman remote commit . "msg"` works inside a pulled problem.
