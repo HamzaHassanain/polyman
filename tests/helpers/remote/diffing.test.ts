@@ -759,6 +759,30 @@ describe('diffing.ts', () => {
       expect(mocks['getTestInput']).toHaveBeenCalledWith(7, 'tests', 1);
     });
 
+    it('calls a manual test with blank lines same as what push sends on Linux', async () => {
+      vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
+      const { sdk } = buildSdk({
+        getTestInput: '1\r\n\r\n\r\n\r\n2\r\n',
+      });
+      const config = asConfig({
+        testsets: [
+          {
+            name: 'tests',
+            manualTests: [
+              {
+                index: 1,
+                input: write('manual/tests/m-01.in', '1\n\n\n\n2\n'),
+              },
+            ],
+          },
+        ],
+      });
+
+      const { components } = await diffProblem(sdk, 7, dir, config);
+
+      expect(statusOf(components, 'manual-test', 'tests/1')).toBe('same');
+    });
+
     it('warns about a manual test Polygon refuses instead of calling it changed', async () => {
       const { sdk } = buildSdk({
         getScript: 'gen 1 2 > $\n',

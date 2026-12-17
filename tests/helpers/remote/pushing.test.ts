@@ -2104,6 +2104,26 @@ describe('pushing.ts', () => {
       expect(mocks.saveScript).not.toHaveBeenCalled();
     });
 
+    it('keeps blank lines in a manual test input on Linux', async () => {
+      vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
+      const { sdk, mocks } = buildSdk();
+      mockedExistsSync.mockReturnValue(true);
+      mockedReadFileSync.mockReturnValue('1\n\n\n\n2\n');
+      const cfg = asConfig({
+        testsets: [
+          { name: 'tests', manualTests: [{ input: 'm1.txt', index: 1 }] },
+        ],
+      });
+      await pushing.uploadTestsets(sdk, 1, 'dir', cfg);
+      expect(mocks.saveTest).toHaveBeenCalledWith(
+        1,
+        'tests',
+        1,
+        '1\r\n\r\n\r\n\r\n2\r\n',
+        expect.anything()
+      );
+    });
+
     it('should upload manual tests and generator script', async () => {
       const { sdk, mocks } = buildSdk();
       mockedExistsSync.mockReturnValue(true);

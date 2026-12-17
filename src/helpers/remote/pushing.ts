@@ -22,6 +22,7 @@ import {
 import {
   STATEMENT_SECTIONS,
   readGeneratorPayload,
+  readManualTestPayload,
   readNormalizedFile,
   readSolutionPayload,
   readSourcePayload,
@@ -610,9 +611,8 @@ export async function uploadTestsets(
 
       // Likewise refuse manual test paths outside the problem folder before
       // anything is cleared on Polygon.
-      const manualPaths = (testset.manualTests ?? []).map(m =>
-        insideProblem(problemDir, m.input)
-      );
+      for (const m of testset.manualTests ?? [])
+        insideProblem(problemDir, m.input);
 
       // Even zero points require Polygon point mode before the first saveTest.
       if (
@@ -640,7 +640,7 @@ export async function uploadTestsets(
       manualsCount += await uploadManualTests(
         sdk,
         problemId,
-        manualPaths,
+        problemDir,
         testset,
         failures
       );
@@ -824,19 +824,18 @@ async function clearTestset(
 async function uploadManualTests(
   sdk: PolygonSDK,
   problemId: number,
-  manualPaths: string[],
+  problemDir: string,
   testset: LocalTestset,
   failures: string[]
 ): Promise<number> {
   const ready: Array<{ m: LocalManualTest; input: string }> = [];
-  for (const [position, m] of (testset.manualTests ?? []).entries()) {
+  for (const m of testset.manualTests ?? []) {
     const label = `testset ${testset.name} manual test ${m.input}`;
     try {
-      const testPath = manualPaths[position];
-      if (!fs.existsSync(testPath)) {
-        throw new Error(`Manual test file not found: ${m.input}`);
-      }
-      ready.push({ m, input: readNormalizedFile(testPath) });
+      ready.push({
+        m,
+        input: readManualTestPayload(problemDir, testset, m.index),
+      });
     } catch (error) {
       logError(error);
       recordFailure(failures, label, error);
