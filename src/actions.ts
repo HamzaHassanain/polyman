@@ -1,4 +1,5 @@
 import { parseBatchSize } from './helpers/remote/batch';
+import { planAccessChange } from './helpers/remote/access';
 import {
   checkText,
   issueDetail,
@@ -137,6 +138,7 @@ import {
   stepUploadMetadata,
   stepUploadTestsets,
   stepPromptCreateProblem,
+  stepConfirmChange,
   stepGetValidProblemName,
   stepCreateProblemOnPolygon,
   stepUpdateConfigWithProblemId,
@@ -2749,6 +2751,86 @@ export const remoteAccessesAction = async (
       const list = await sdk.getAccesses(problemId);
       for (const a of list) fmt.info(`  ${a.accessType.padEnd(5)} ${a.login}`);
       if (list.length === 0) fmt.info('  No entries');
+    }
+  );
+
+/**
+ * `remote access`: sets one user's direct access. Applied at once, emails the
+ * user and is never retried. Changes that lower an access need confirmation
+ * (`--yes`), and without a prompt also `--allow-lockout`, because polyman
+ * cannot tell which login is the caller's.
+ */
+export const remoteAccessAction = async (
+  target: string,
+  login: string,
+  accessType: string,
+  options: { yes?: boolean; allowLockout?: boolean; json?: boolean } = {}
+): Promise<void> =>
+  runRemote(
+    'remote access',
+    '🔑 SET POLYGON ACCESS',
+    target,
+    options.json,
+    async (sdk, problemId) => {
+      const requested = accessType.toUpperCase();
+      let plan;
+      try {
+        plan = planAccessChange(
+          await sdk.getAccesses(problemId),
+          login,
+          requested
+        );
+      } catch (error) {
+        if (error instanceof PolymanError) throw error;
+        throw new PolymanError(
+          `Could not read the access list (${error instanceof Error ? error.message : String(error)}). Changing access needs direct WRITE or OWNER access to the problem; access received only through a group is not enough.`,
+          1
+        );
+      }
+      if (plan.unchanged) {
+        fmt.info(`  ${login} already has direct access ${plan.current}`);
+        report.addAction({
+          component: 'access',
+          name: login,
+          action: requested,
+          ok: true,
+        });
+        return;
+      }
+      if (plan.lowers && options.yes && !options.allowLockout)
+        throw new PolymanError(
+          'This lowers an existing access. If it is your own login you lose access and cannot undo it. Pass --allow-lockout with --yes to go ahead.',
+          2
+        );
+      const confirmed = await stepConfirmChange(
+        4,
+        [
+          `${login}: ${plan.current} -> ${requested}, applied immediately (no commit needed)`,
+          'Polygon emails the user on every real change; 60 changes a minute are allowed',
+          ...(plan.lowers
+            ? [
+                'This lowers an access. If it is your own login you lose access and cannot repeat the call.',
+              ]
+            : []),
+        ],
+        { yes: options.yes }
+      );
+      if (!confirmed) {
+        fmt.info('  Cancelled; nothing changed');
+        return;
+      }
+      await sdk.setAccess(
+        problemId,
+        login,
+        requested as 'READ' | 'WRITE' | 'NONE'
+      );
+      fmt.info(`  ${login}: ${plan.current} -> ${requested}`);
+      report.addAction({
+        component: 'access',
+        name: login,
+        action: requested,
+        ok: true,
+      });
     }
   );
 

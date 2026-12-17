@@ -2100,6 +2100,35 @@ export async function stepPromptCreateProblem(
   return shouldProceed;
 }
 
+/** Asks for a yes before an outward-facing change; `--yes` skips the prompt. */
+export async function stepConfirmChange(
+  stepNum: number,
+  lines: string[],
+  options: { yes?: boolean | undefined } = {}
+): Promise<boolean> {
+  fmt.step(stepNum, 'Confirm Change');
+  for (const line of lines) fmt.info(`  ${fmt.infoIcon()} ${line}`);
+  if (options.yes) {
+    fmt.stepComplete('Confirmed via --yes');
+    return true;
+  }
+  const blocked = promptBlockedReason();
+  if (blocked)
+    throw new NonInteractiveError(`${blocked}; pass --yes to confirm`);
+  const readline = await import('readline');
+  const rl = readline.createInterface({
+    input: process.stdin,
+    output: process.stdout,
+  });
+  const answer = await new Promise<string>(resolve =>
+    rl.question('\n  Continue? (yes/no): ', resolve)
+  );
+  rl.close();
+  const ok = ['yes', 'y'].includes(answer.trim().toLowerCase());
+  if (!ok) fmt.stepComplete('User cancelled');
+  return ok;
+}
+
 /**
  * Step: Validate and get problem name from user
  *

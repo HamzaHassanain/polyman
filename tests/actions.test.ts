@@ -2023,6 +2023,7 @@ describe('actions.ts', () => {
       getNote: vi.fn(),
       saveNote: vi.fn(),
       getAccesses: vi.fn(),
+      setAccess: vi.fn(),
       renderStatements: vi.fn(),
     };
     beforeEach(() => {
@@ -2060,6 +2061,50 @@ describe('actions.ts', () => {
       expect(formatter.fmt.info).toHaveBeenCalledWith(
         expect.stringContaining('alice')
       );
+    });
+
+    describe('remote access', () => {
+      beforeEach(() => {
+        sdk.getAccesses.mockResolvedValue([
+          { login: 'alice', accessType: 'WRITE' },
+        ]);
+        vi.mocked(steps.stepConfirmChange).mockResolvedValue(true);
+      });
+
+      it('sets a raised access after confirmation, with no retry flags needed', async () => {
+        await actions.remoteAccessAction('7', 'bob', 'read');
+        expect(sdk.setAccess).toHaveBeenCalledWith(7, 'bob', 'READ');
+      });
+
+      it('skips the call when the direct access is already set', async () => {
+        await actions.remoteAccessAction('7', 'alice', 'WRITE', { yes: true });
+        expect(sdk.setAccess).not.toHaveBeenCalled();
+      });
+
+      it('refuses a lowering under --yes without --allow-lockout', async () => {
+        await expect(
+          actions.remoteAccessAction('7', 'alice', 'NONE', { yes: true })
+        ).rejects.toThrow(/allow-lockout/);
+        expect(sdk.setAccess).not.toHaveBeenCalled();
+        await actions.remoteAccessAction('7', 'alice', 'NONE', {
+          yes: true,
+          allowLockout: true,
+        });
+        expect(sdk.setAccess).toHaveBeenCalledWith(7, 'alice', 'NONE');
+      });
+
+      it('changes nothing when the prompt is declined', async () => {
+        vi.mocked(steps.stepConfirmChange).mockResolvedValue(false);
+        await actions.remoteAccessAction('7', 'bob', 'WRITE');
+        expect(sdk.setAccess).not.toHaveBeenCalled();
+      });
+
+      it('explains that group access is not enough when the list cannot be read', async () => {
+        sdk.getAccesses.mockRejectedValue(new Error('access denied'));
+        await expect(
+          actions.remoteAccessAction('7', 'bob', 'READ')
+        ).rejects.toThrow(/direct WRITE or OWNER/);
+      });
     });
 
     it('fails with exit code 1 when any render fails, after listing all of them', async () => {

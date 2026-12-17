@@ -225,7 +225,7 @@ Full chapter: [GUIDE.md - Chat (AI agent)](GUIDE.md#chat-ai-agent), with the key
 | `polyman remote stress <id> <op>`        | List, save, run, cancel stresses; add a countertest |
 | `polyman remote invocations <id> [n]`    | List invocations or summarise one |
 | `polyman remote issues <id> <op>`        | List, show, add, update issues |
-| `polyman remote note <id>` / `accesses <id>` / `render <id>` | Problem note, access list, render statements |
+| `polyman remote note <id>` / `accesses <id>` / `access <id> <login> <type>` / `render <id>` | Problem note, access list, set one user's access, render statements |
 | `polyman remote package <id> <type>`     | Build package        |
 
 `<id>` is a Polygon problem ID or a problem directory whose `Config.json` has `problemId`, so `polyman remote commit . "msg"` works inside a pulled problem.

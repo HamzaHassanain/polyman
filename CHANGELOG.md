@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add `remote access <target> <login> <READ|WRITE|NONE>` (`problem.setAccess`).
+  It asks for confirmation, skips a change that is already in place, refuses
+  `OWNER`, groups and a direct owner, and never retries. A change that lowers an
+  access needs `--allow-lockout` with `--yes`, since the caller's own login is
+  not known locally.
 - Add per-manual-test `inputForStatements` and `outputForStatements`, with
   `\multitest`/`\testcase` markup checked by `verify` and `remote push` before
   upload. `remote pull` stores them and reads manual test input from the exact

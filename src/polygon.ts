@@ -910,6 +910,26 @@ export class PolygonSDK {
     });
   }
 
+  /**
+   * Sets one user's direct access; takes effect at once and emails the user.
+   * Not in the retry list: a change can remove the caller's own access, after
+   * which the same call can no longer be repeated. Needs direct WRITE or OWNER,
+   * which group access does not give.
+   */
+  async setAccess(
+    problemId: number,
+    login: string,
+    accessType: 'READ' | 'WRITE' | 'NONE',
+    pin?: string
+  ): Promise<void> {
+    await this.request('problem.setAccess', {
+      problemId,
+      login,
+      accessType,
+      ...(pin && { pin }),
+    });
+  }
+
   /** All issues with their comments, newest change first. Available to translators. */
   async getIssues(problemId: number, pin?: string): Promise<Issue[]> {
     return this.request<Issue[]>('problem.issues', {

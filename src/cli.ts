@@ -35,6 +35,7 @@ import {
   remoteStressAction,
   remoteInvocationsAction,
   remoteNoteAction,
+  remoteAccessAction,
   remoteAccessesAction,
   remoteRenderAction,
   remoteIssuesAction,
@@ -847,6 +848,32 @@ remote
   .action(async (target: string, options: { json?: boolean }) => {
     await remoteAccessesAction(target, options);
   });
+
+/**
+ * Command: remote access <target> <login> <READ|WRITE|NONE>
+ * Sets one user's direct access. Applied at once and never retried.
+ * */
+remote
+  .command('access <target> <login> <access>')
+  .description(
+    "Set a user's direct access (READ, WRITE or NONE); applied at once, emails the user"
+  )
+  .option('-y, --yes', 'Skip the confirmation prompt')
+  .option(
+    '--allow-lockout',
+    'With --yes, allow a change that lowers an existing access (could be your own)'
+  )
+  .option(...jsonOption)
+  .action(
+    async (
+      target: string,
+      login: string,
+      access: string,
+      options: { yes?: boolean; allowLockout?: boolean; json?: boolean }
+    ) => {
+      await remoteAccessAction(target, login, access, options);
+    }
+  );
 
 /**
  * Command: remote render <target>

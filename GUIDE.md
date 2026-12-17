@@ -2756,11 +2756,21 @@ characters; an update needs a comment or at least one change.
 ```bash
 polyman remote note <target> [--set "text" | --clear]   # up to 50 characters, saved at once
 polyman remote accesses <target>                        # direct access entries, read-only
+polyman remote access <target> <login> <READ|WRITE|NONE> [--yes] [--allow-lockout]
 polyman remote render <target>                          # exits 1 if any HTML or PDF render fails
 ```
 
 `render` can take up to four minutes and lists every render before reporting
 failures. `accesses` needs `WRITE` or `OWNER` access.
+
+`access` sets one user's direct access and takes effect at once, with no commit.
+Polygon emails the user on every real change and allows 60 a minute. It needs
+direct `WRITE` or `OWNER` access, so access that comes only through a group is
+not enough. `OWNER` cannot be assigned, a direct owner cannot be changed, and
+`@group` logins are refused. Repeating the current state is skipped locally.
+polyman cannot tell which login is yours, so any change that lowers an access
+asks for confirmation, and with `--yes` it also needs `--allow-lockout`: lowering
+your own access cannot be undone. The call is never retried automatically.
 
 #### PIN-protected problems
 
