@@ -90,7 +90,11 @@ Polygon-only settings (`wellFormed`, `useInteractionLogInExampleTests`, statemen
 optional and sent only when set. `remote push
 --solutions --prune` deletes remote solutions missing from `Config.json`; use it
 only when asked. Polygon stress, issue and note writes are never retried: list
-the current state before repeating one.
+the current state before repeating one. `verify` and `remote push` also reject
+what Polygon would: `timeLimit` not a multiple of 50 ms, generator calls over
+32 arguments (256 characters each, 1024 total, limited character set), source
+names equal ignoring case and extension, and bad `\multitest`/`\testcase`
+markup in example text.
 
 Upload verified testcase inputs as manual `.in` files by default. Keep generator
 programs and generation scripts local unless their upload is explicitly requested.

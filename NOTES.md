@@ -93,4 +93,4 @@ Polygon stores validator and checker test text with CRLF line endings and no tra
 
 - On Linux and macOS, polyman converts the text to CRLF when it pushes and back to LF when it pulls. You can write your tests with plain `\n`.
 - On Windows, polyman sends and stores the text as it is, so the CRLF rule above applies to what you write.
-- Blank lines in these tests are kept in both directions. They are test data, so polyman never collapses a run of them.
+- Blank lines in these tests are kept in both directions. They are test data, so polyman never collapses a run of them. The same holds for manual test inputs: `remote push` and `remote diff` send and compare them with blank lines intact.
