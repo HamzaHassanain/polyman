@@ -255,7 +255,8 @@ for the selected operation. See the [configuration reference](GUIDE.md#configura
 
 `task-config.ts` resolves and validates `standard`, `function`, `interactive`,
 `communication`, and `output-only`. Legacy `interactive: true` selects the
-interactive mode when `taskType` is absent. `task-workflow.ts` prepares generated cases and judge tools,
+interactive mode when `taskType` is absent and a grader or interactor is
+configured; on its own (as `remote pull` writes it) the problem stays standard. `task-workflow.ts` prepares generated cases and judge tools,
 `task-compile.ts` builds linked submissions, and `task-runner.ts` runs and
 scores cases. Standard tasks retain the existing batch pipeline.
 
