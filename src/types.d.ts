@@ -260,6 +260,35 @@ interface Solution {
   tag: SolutionTag;
 }
 
+// ==================== Access, notes and rendering ====================
+
+/** A direct access entry; `login` is a user, or a group prefixed with `@`. */
+interface ProblemAccess {
+  login: string;
+  accessType: 'READ' | 'WRITE' | 'OWNER';
+}
+
+interface RenderResult {
+  status: 'OK' | 'FAILED';
+  sha256?: string;
+  sizeBytes?: number;
+  contentBase64?: string;
+  message?: string;
+}
+
+interface RenderedStatement {
+  language: string;
+  html: RenderResult;
+  pdf: RenderResult;
+}
+
+interface RenderStatements {
+  revision: number;
+  renderingTimeSeconds: number;
+  statements: RenderedStatement[];
+  tutorials: RenderedStatement[];
+}
+
 // ==================== Invocations ====================
 
 /** Runs of solutions on tests of a testset (Invocations page or package verification). */
@@ -1532,6 +1561,10 @@ export {
 
 export default ConfigFile;
 export type {
+  ProblemAccess,
+  RenderResult,
+  RenderedStatement,
+  RenderStatements,
   Invocation,
   InvocationDetails,
   InvocationRun,

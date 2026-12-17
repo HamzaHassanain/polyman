@@ -2018,6 +2018,72 @@ describe('actions.ts', () => {
     });
   });
 
+  describe('note, accesses and render actions', () => {
+    const sdk = {
+      getNote: vi.fn(),
+      saveNote: vi.fn(),
+      getAccesses: vi.fn(),
+      renderStatements: vi.fn(),
+    };
+    beforeEach(() => {
+      for (const fn of Object.values(sdk)) fn.mockReset();
+      vi.mocked(steps.stepReadCredentials).mockReturnValue({} as any);
+      vi.mocked(steps.stepInitializeSDK).mockReturnValue(sdk as any);
+      vi.mocked(steps.stepGetProblemId).mockReturnValue(7);
+    });
+
+    it('shows the note by default and only saves when asked', async () => {
+      sdk.getNote.mockResolvedValue('draft');
+      await actions.remoteNoteAction('7');
+      expect(sdk.saveNote).not.toHaveBeenCalled();
+      await actions.remoteNoteAction('7', { set: 'ready' });
+      await actions.remoteNoteAction('7', { clear: true });
+      expect(sdk.saveNote).toHaveBeenNthCalledWith(1, 7, 'ready');
+      expect(sdk.saveNote).toHaveBeenNthCalledWith(2, 7, '');
+    });
+
+    it('rejects a conflicting or too long note before any network step', async () => {
+      await expect(
+        actions.remoteNoteAction('7', { set: 'a', clear: true })
+      ).rejects.toThrow(PolymanError);
+      await expect(
+        actions.remoteNoteAction('7', { set: 'x'.repeat(51) })
+      ).rejects.toThrow(/50 characters/);
+      expect(steps.stepReadCredentials).not.toHaveBeenCalled();
+    });
+
+    it('lists access entries', async () => {
+      sdk.getAccesses.mockResolvedValue([
+        { login: 'alice', accessType: 'READ' },
+      ]);
+      await actions.remoteAccessesAction('7');
+      expect(formatter.fmt.info).toHaveBeenCalledWith(
+        expect.stringContaining('alice')
+      );
+    });
+
+    it('fails with exit code 1 when any render fails, after listing all of them', async () => {
+      sdk.renderStatements.mockResolvedValue({
+        revision: 1,
+        renderingTimeSeconds: 0,
+        statements: [
+          {
+            language: 'english',
+            html: { status: 'OK', sizeBytes: 10 },
+            pdf: { status: 'FAILED', message: 'LaTeX error' },
+          },
+        ],
+        tutorials: [],
+      });
+      const error = await failure(actions.remoteRenderAction('7'));
+      expect(exitCodeFor(error)).toBe(1);
+      expect((error as Error).message).toMatch(/statement english pdf/);
+      expect(formatter.fmt.info).toHaveBeenCalledWith(
+        expect.stringContaining('LaTeX error')
+      );
+    });
+  });
+
   describe('remoteInvocationsAction', () => {
     const sdk = { getInvocations: vi.fn(), getInvocation: vi.fn() };
     beforeEach(() => {

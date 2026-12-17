@@ -1,4 +1,5 @@
 import { parseBatchSize } from './helpers/remote/batch';
+import type { PolygonSDK } from './polygon';
 import {
   collectionManifest,
   loadCollectionPull,
@@ -2658,6 +2659,131 @@ export const remoteInvocationsAction = async (
     throw error;
   }
 };
+
+/**
+ * Shared shell of the small read/write remote commands: credentials, SDK,
+ * problem id, one body, and the report/box handling.
+ */
+async function runRemote(
+  command: string,
+  title: string,
+  target: string,
+  json: boolean | undefined,
+  body: (sdk: PolygonSDK, problemId: number) => Promise<void>
+): Promise<void> {
+  if (json) report.startRemote(command);
+  fmt.section(title);
+  try {
+    let stepNum = 1;
+    const credentials = stepReadCredentials(stepNum++);
+    const sdk = stepInitializeSDK(stepNum++, credentials);
+    const problemId = stepGetProblemId(stepNum++, target);
+    await body(sdk, problemId);
+    fmt.successBox('DONE!');
+    report.finish(true);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    fmt.errorBox('FAILED!');
+    report.fail(message);
+    report.finish(false, exitCodeFor(error));
+    throw error;
+  }
+}
+
+/** `remote note`: prints the problem note, or saves/clears it. */
+export const remoteNoteAction = async (
+  target: string,
+  options: { set?: string; clear?: boolean; json?: boolean } = {}
+): Promise<void> => {
+  if (options.set !== undefined && options.clear)
+    throw new PolymanError('Use --set or --clear, not both', 2);
+  if (options.set !== undefined && options.set.length > 50)
+    throw new PolymanError('A note is at most 50 characters', 2);
+  await runRemote(
+    'remote note',
+    '📝 POLYGON NOTE',
+    target,
+    options.json,
+    async (sdk, problemId) => {
+      const next = options.clear ? '' : options.set;
+      if (next === undefined) {
+        fmt.info(`  ${(await sdk.getNote(problemId)) || '(no note)'}`);
+        return;
+      }
+      await sdk.saveNote(problemId, next);
+      fmt.info(next ? `  Saved note: ${next}` : '  Note cleared');
+      report.addAction({
+        component: 'note',
+        name: String(problemId),
+        action: next ? 'save' : 'clear',
+        ok: true,
+      });
+    }
+  );
+};
+
+/** `remote accesses`: lists direct access entries (read-only). */
+export const remoteAccessesAction = async (
+  target: string,
+  options: { json?: boolean } = {}
+): Promise<void> =>
+  runRemote(
+    'remote accesses',
+    '🔑 POLYGON ACCESS',
+    target,
+    options.json,
+    async (sdk, problemId) => {
+      const list = await sdk.getAccesses(problemId);
+      for (const a of list) fmt.info(`  ${a.accessType.padEnd(5)} ${a.login}`);
+      if (list.length === 0) fmt.info('  No entries');
+    }
+  );
+
+/** `remote render`: renders statements on Polygon and fails if any render fails. */
+export const remoteRenderAction = async (
+  target: string,
+  options: { json?: boolean } = {}
+): Promise<void> =>
+  runRemote(
+    'remote render',
+    '🖨️  RENDER STATEMENTS ON POLYGON',
+    target,
+    options.json,
+    async (sdk, problemId) => {
+      const rendered = await sdk.renderStatements(problemId);
+      const failed: string[] = [];
+      for (const [kind, items] of [
+        ['statement', rendered.statements],
+        ['tutorial', rendered.tutorials],
+      ] as const)
+        for (const item of items)
+          for (const [format, result] of [
+            ['html', item.html],
+            ['pdf', item.pdf],
+          ] as const) {
+            const label = `${kind} ${item.language} ${format}`;
+            const ok = result.status === 'OK';
+            fmt.info(
+              ok
+                ? `  OK     ${label} (${result.sizeBytes ?? '?'} bytes)`
+                : `  FAILED ${label}: ${result.message ?? 'unknown error'}`
+            );
+            report.addAction({
+              component: kind,
+              name: `${item.language} ${format}`,
+              action: 'render',
+              ok,
+              ...(ok ? {} : { error: result.message ?? 'unknown error' }),
+            });
+            if (!ok) failed.push(label);
+          }
+      if (failed.length)
+        throw new PolymanError(
+          `${failed.length} render(s) failed: ${failed.join(', ')}`,
+          1
+        );
+    }
+  );
 
 export type StressOperation =
   'list' | 'save' | 'delete' | 'run' | 'cancel' | 'add-test';

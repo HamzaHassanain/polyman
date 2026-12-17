@@ -8,6 +8,8 @@
 import * as crypto from 'crypto';
 import { PolymanError } from './errors';
 import type {
+  ProblemAccess,
+  RenderStatements,
   Invocation,
   InvocationDetails,
   Problem,
@@ -150,6 +152,9 @@ const RETRYABLE_METHODS: ReadonlySet<string> = new Set([
   'problem.cautions',
   'problem.stresses',
   'problem.invocations',
+  'problem.accesses',
+  'problem.note',
+  'problem.saveNote', // sets the same value
   'problem.invocation',
   'problem.package',
   'contest.problems',
@@ -885,6 +890,47 @@ export class PolygonSDK {
   async getCautions(problemId: number, pin?: string): Promise<ProblemCautions> {
     return this.request<ProblemCautions>('problem.cautions', {
       problemId,
+      ...(pin && { pin }),
+    });
+  }
+
+  /** Direct access entries (users and `@groups`); needs effective WRITE or OWNER. */
+  async getAccesses(problemId: number, pin?: string): Promise<ProblemAccess[]> {
+    return this.request<ProblemAccess[]>('problem.accesses', {
+      problemId,
+      ...(pin && { pin }),
+    });
+  }
+
+  /** The problem-level note ("" when none). It is not the statement notes. */
+  async getNote(problemId: number, pin?: string): Promise<string> {
+    return this.request<string>('problem.note', {
+      problemId,
+      ...(pin && { pin }),
+    });
+  }
+
+  /** Saves the note immediately (up to 50 characters; "" clears it). Needs WRITE. */
+  async saveNote(problemId: number, note: string, pin?: string): Promise<void> {
+    await this.request('problem.saveNote', {
+      problemId,
+      note,
+      ...(pin && { pin }),
+    });
+  }
+
+  /**
+   * Renders statements and tutorials of the working copy. Can take minutes
+   * (4 at most); a failed HTML or PDF render is reported inside the result.
+   */
+  async renderStatements(
+    problemId: number,
+    includeContent = false,
+    pin?: string
+  ): Promise<RenderStatements> {
+    return this.request<RenderStatements>('problem.renderStatements', {
+      problemId,
+      ...(includeContent && { includeContent }),
       ...(pin && { pin }),
     });
   }

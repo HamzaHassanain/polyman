@@ -34,6 +34,9 @@ import {
   remoteCommitProblemAction,
   remoteStressAction,
   remoteInvocationsAction,
+  remoteNoteAction,
+  remoteAccessesAction,
+  remoteRenderAction,
   type StressOperation,
   remotePackageProblemAction,
   cacheStatusAction,
@@ -766,6 +769,56 @@ remote
   )
   .action(async (problemId: string, options: { json?: boolean }) => {
     await remoteViewProblemAction(problemId, { json: options.json === true });
+  });
+
+const jsonOption = [
+  '--json',
+  'Print a JSON report to stdout (human output goes to stderr)',
+] as const;
+
+/**
+ * Command: remote note <target>
+ * Prints the problem note, or saves it with --set / clears it with --clear.
+ * The note is saved at once; it is not part of the working copy.
+ * */
+remote
+  .command('note <target>')
+  .description('Show, set (--set) or clear (--clear) the problem note')
+  .option('--set <text>', 'Save this note (up to 50 characters)')
+  .option('--clear', 'Remove the note')
+  .option(...jsonOption)
+  .action(
+    async (
+      target: string,
+      options: { set?: string; clear?: boolean; json?: boolean }
+    ) => {
+      await remoteNoteAction(target, options);
+    }
+  );
+
+/**
+ * Command: remote accesses <target>
+ * Lists the direct access entries of the problem (read-only).
+ * */
+remote
+  .command('accesses <target>')
+  .description('List who has direct access to the problem (read-only)')
+  .option(...jsonOption)
+  .action(async (target: string, options: { json?: boolean }) => {
+    await remoteAccessesAction(target, options);
+  });
+
+/**
+ * Command: remote render <target>
+ * Renders the working copy's statements on Polygon; exits 1 if a render fails.
+ * Can take up to 4 minutes.
+ * */
+remote
+  .command('render <target>')
+  .description('Render statements on Polygon and report HTML/PDF failures')
+  .option(...jsonOption)
+  .action(async (target: string, options: { json?: boolean }) => {
+    await remoteRenderAction(target, options);
   });
 
 /**

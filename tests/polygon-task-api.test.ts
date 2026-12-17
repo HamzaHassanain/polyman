@@ -306,3 +306,30 @@ describe('PIN rejection', () => {
     expect(wrong).toHaveBeenCalledTimes(2);
   });
 });
+
+it('sends note, access and render calls with the documented parameters', async () => {
+  const fetch = vi.fn().mockResolvedValue({
+    text: () => Promise.resolve('{"status":"OK","result":""}'),
+    json: () => Promise.resolve({ status: 'OK', result: '' }),
+  });
+  vi.stubGlobal('fetch', fetch);
+  const sdk = new PolygonSDK({ apiKey: 'test', apiSecret: 'test' });
+  await sdk.getNote(1);
+  await sdk.saveNote(1, '');
+  await sdk.getAccesses(1);
+  await sdk.renderStatements(1);
+  await sdk.renderStatements(1, true);
+  const sent = fetch.mock.calls.map(c => {
+    const [url, init] = c as [string, { body: URLSearchParams }];
+    const params = Object.fromEntries(init.body);
+    for (const key of ['apiKey', 'time', 'apiSig']) delete params[key];
+    return [url.split('/').pop(), params];
+  });
+  expect(sent).toEqual([
+    ['problem.note', { problemId: '1' }],
+    ['problem.saveNote', { problemId: '1', note: '' }],
+    ['problem.accesses', { problemId: '1' }],
+    ['problem.renderStatements', { problemId: '1' }],
+    ['problem.renderStatements', { problemId: '1', includeContent: 'true' }],
+  ]);
+});
