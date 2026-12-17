@@ -496,6 +496,14 @@
         "interactionLogForStatements": {
           "type": "string",
           "description": "Interaction log text shown in the statement for this test (interactive problems)."
+        },
+        "inputForStatements": {
+          "type": "string",
+          "description": "Example input shown in the statement. Optional \\multitest/\\testcase markup: the first line is exactly \\multitest and each test case starts with a line that is exactly \\testcase."
+        },
+        "outputForStatements": {
+          "type": "string",
+          "description": "Example output shown in the statement; same markup rules as inputForStatements, with the same number of test cases."
         }
       }
     },

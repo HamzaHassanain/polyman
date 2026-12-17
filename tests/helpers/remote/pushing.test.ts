@@ -2038,6 +2038,41 @@ describe('pushing.ts', () => {
       expect(opts[0]).toMatchObject({ testInteractionLogForStatements: '> 1' });
       expect(opts[1]).not.toHaveProperty('testInteractionLogForStatements');
     });
+
+    it('sends statement example text only when it is set', async () => {
+      const { sdk, mocks } = buildSdk();
+      mockedExistsSync.mockReturnValue(true);
+      mockedReadFileSync.mockReturnValue('x');
+      await pushing.uploadTestsets(
+        sdk,
+        1,
+        'dir',
+        asConfig({
+          testsets: [
+            {
+              name: 'tests',
+              generatorScript: { script: '' },
+              manualTests: [
+                {
+                  input: 'a.in',
+                  index: 1,
+                  inputForStatements: '\\multitest\n\\testcase\n1',
+                  outputForStatements: '\\multitest\n\\testcase\n2',
+                },
+                { input: 'b.in', index: 2 },
+              ],
+            },
+          ],
+        })
+      );
+      const opts = mocks.saveTest.mock.calls.map(c => c[4] as object);
+      expect(opts[0]).toMatchObject({
+        testInputForStatements: '\\multitest\n\\testcase\n1',
+        testOutputForStatements: '\\multitest\n\\testcase\n2',
+      });
+      expect(opts[1]).not.toHaveProperty('testInputForStatements');
+      expect(opts[1]).not.toHaveProperty('testOutputForStatements');
+    });
   });
 
   describe('updateProblemInfo', () => {

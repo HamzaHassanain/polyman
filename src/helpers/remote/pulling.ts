@@ -768,7 +768,11 @@ export async function downloadTestsetAndBuildGenerationScripts(
   let manualCount = 0;
 
   for (const test of tests) {
-    if (test.manual && test.input) {
+    const exactInput =
+      test.inputBase64 !== undefined
+        ? Buffer.from(test.inputBase64, 'base64').toString('utf8')
+        : test.input;
+    if (test.manual && exactInput) {
       if (!Number.isInteger(test.index) || test.index < 0) {
         throw new Error(
           `Refusing unsafe test index from Polygon: ${printable(JSON.stringify(test.index))}`
@@ -781,7 +785,7 @@ export async function downloadTestsetAndBuildGenerationScripts(
       const padded = String(test.index).padStart(2, '0');
       const inFilename = `m-${padded}.in`;
       const inPath = path.join(manualTestsDir, inFilename);
-      fs.writeFileSync(inPath, test.input.replace(/\r\n/g, '\n'), 'utf-8');
+      fs.writeFileSync(inPath, exactInput.replace(/\r\n/g, '\n'), 'utf-8');
       manualCount++;
 
       const entry: LocalManualTest = {
@@ -791,6 +795,16 @@ export async function downloadTestsetAndBuildGenerationScripts(
       if (test.group) entry.group = test.group;
       if (test.points !== undefined) entry.points = test.points;
       if (test.useInStatements) entry.useInStatements = true;
+      if (test.inputForStatement)
+        entry.inputForStatements = test.inputForStatement.replace(
+          /\r\n/g,
+          '\n'
+        );
+      if (test.outputForStatement)
+        entry.outputForStatements = test.outputForStatement.replace(
+          /\r\n/g,
+          '\n'
+        );
       if (test.interactionLogForStatement)
         entry.interactionLogForStatements = test.interactionLogForStatement;
       manualTests.push(entry);

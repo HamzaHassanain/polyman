@@ -70,6 +70,74 @@ function nameClashErrors(config: ConfigFile): string[] {
     );
 }
 
+const isMarker = (line: string) =>
+  ['\\multitest', '\\testcase'].includes(line.trim().toLowerCase());
+
+/**
+ * Polygon's rules for `\multitest` / `\testcase` markup in example text.
+ * Returns the number of test cases (undefined when not marked up) and the
+ * problems found.
+ */
+export function markupProblems(text: string): {
+  cases: number | undefined;
+  problems: string[];
+} {
+  const lines = text.split(/\r?\n/);
+  const marked = lines[0] === '\\multitest';
+  const problems: string[] = [];
+  lines.forEach((line, i) => {
+    if (!isMarker(line)) return;
+    const ok =
+      (i === 0 && line === '\\multitest') ||
+      (marked && i > 0 && line === '\\testcase');
+    if (!ok)
+      problems.push(
+        `line ${i + 1} ${JSON.stringify(line)} looks like a marker but is not exactly \\multitest on the first line or \\testcase after it`
+      );
+  });
+  if (!marked) return { cases: undefined, problems };
+  let cases = 0;
+  let hasText = true;
+  for (const line of lines.slice(1)) {
+    if (line === '\\testcase') {
+      if (!hasText) problems.push('has an empty test case');
+      cases++;
+      hasText = false;
+    } else if (line.trim() !== '') hasText = true;
+  }
+  if (cases === 0)
+    problems.push('starts with \\multitest but has no \\testcase');
+  else if (!hasText && !problems.includes('has an empty test case'))
+    problems.push('has an empty test case');
+  return { cases, problems };
+}
+
+/** Example-text markup of manual tests, checked the way Polygon rejects it. */
+function markupErrors(config: ConfigFile): string[] {
+  const errors: string[] = [];
+  for (const testset of config.testsets ?? [])
+    for (const m of testset.manualTests ?? []) {
+      const where = `testset ${testset.name}, manual test ${m.index}`;
+      const input = markupProblems(m.inputForStatements ?? '');
+      const output = markupProblems(m.outputForStatements ?? '');
+      for (const [field, r] of [
+        ['inputForStatements', input],
+        ['outputForStatements', output],
+      ] as const)
+        for (const problem of r.problems)
+          errors.push(`${where}: ${field} ${problem}`);
+      if (
+        input.cases !== undefined &&
+        output.cases !== undefined &&
+        input.cases !== output.cases
+      )
+        errors.push(
+          `${where}: inputForStatements has ${input.cases} test cases but outputForStatements has ${output.cases}`
+        );
+    }
+  return errors;
+}
+
 /**
  * Local copies of Polygon's save-time rules, so `verify` and `remote push`
  * fail before the network round trip. Resource size is checked by the push
@@ -86,6 +154,7 @@ export function polygonRuleErrors(
     ...errors,
     ...nameClashErrors(config),
     ...generatorArgErrors(config, directory),
+    ...markupErrors(config),
   ];
 }
 

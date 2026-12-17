@@ -16,7 +16,8 @@ inputs; otherwise fix duplicates before pushing.
 
 Polygon-only settings (`wellFormed`, `useInteractionLogInExampleTests`, statement
 `showInReview`/`showCautionsAndGrammaticalFixes`, manual-test
-`interactionLogForStatements`) are optional and sent only when set. `remote push
+`interactionLogForStatements`, `inputForStatements`, `outputForStatements`) are
+optional and sent only when set. `remote push
 --solutions --prune` deletes remote solutions missing from `Config.json`; use it
 only when asked. Polygon stress, issue and note writes are never retried: list
 the current state before repeating one.

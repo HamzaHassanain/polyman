@@ -56,3 +56,57 @@ describe('resourceSizeError', () => {
     expect(resourceSizeError([8 * 2 ** 20, 8 * 2 ** 20 + 1])).toMatch(/16 MB/);
   });
 });
+
+describe('markup rules', () => {
+  const withManual = (
+    inputForStatements?: string,
+    outputForStatements?: string
+  ) =>
+    base({
+      testsets: [
+        {
+          name: 'tests',
+          manualTests: [
+            {
+              index: 1,
+              input: 'a.in',
+              ...(inputForStatements !== undefined && { inputForStatements }),
+              ...(outputForStatements !== undefined && { outputForStatements }),
+            },
+          ],
+        },
+      ],
+    });
+  const input = '\\multitest\n2\n\\testcase\n3\n\\testcase\n2\n';
+
+  it('accepts matching marked-up input and output', () => {
+    expect(
+      polygonRuleErrors(
+        withManual(input, '\\multitest\n\\testcase\n6\n\\testcase\n9\n'),
+        '.'
+      )
+    ).toEqual([]);
+  });
+  it('accepts plain text and a lone marked-up side', () => {
+    expect(polygonRuleErrors(withManual('1 2\n', '3\n'), '.')).toEqual([]);
+    expect(polygonRuleErrors(withManual(input), '.')).toEqual([]);
+  });
+  it('rejects look-alike markers, empty cases and a missing \\testcase', () => {
+    const bad = (text: string) =>
+      polygonRuleErrors(withManual(text), '.').join();
+    expect(bad('\\multitest\n\\TestCase\n1\n')).toMatch(/looks like a marker/);
+    expect(bad('\\multitest \n\\testcase\n1\n')).toMatch(/looks like a marker/);
+    expect(bad('1\n\\testcase\n2\n')).toMatch(/looks like a marker/);
+    expect(bad('\\multitest\n\\testcase\n\\testcase\n1\n')).toMatch(/empty/);
+    expect(bad('\\multitest\n\\testcase\n')).toMatch(/empty/);
+    expect(bad('\\multitest\n1\n')).toMatch(/no \\testcase/);
+  });
+  it('rejects different numbers of test cases', () => {
+    expect(
+      polygonRuleErrors(
+        withManual(input, '\\multitest\n\\testcase\n6\n'),
+        '.'
+      ).join()
+    ).toMatch(/2 test cases but outputForStatements has 1/);
+  });
+});

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Add per-manual-test `inputForStatements` and `outputForStatements`, with
+  `\multitest`/`\testcase` markup checked by `verify` and `remote push` before
+  upload. `remote pull` stores them and reads manual test input from the exact
+  `inputBase64` bytes.
+- Add local checks for Polygon save-time rules: generator-call argument limits,
+  time limit multiple of 50 ms, source names that clash ignoring case and
+  extension, and the 16 MB resource total.
+- Fix manual test uploads collapsing runs of blank lines on Linux and macOS;
+  `remote diff` now compares the same text push sends.
 - Add Polygon settings that were never sent: `wellFormed` and
   `useInteractionLogInExampleTests` (top level), `showInReview` and
   `showCautionsAndGrammaticalFixes` (per statement language) and

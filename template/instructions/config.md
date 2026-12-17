@@ -122,7 +122,10 @@ a tiny subtask). Polyman maps it to Polygon's problem setting before uploading t
 Optional Polygon-only fields, sent only when set (an explicit `false` is sent):
 top-level `wellFormed` and `useInteractionLogInExampleTests`, per statement
 language `showInReview` and `showCautionsAndGrammaticalFixes`, and per manual test
-`interactionLogForStatements` (interaction log text for the statement).
+`interactionLogForStatements` (interaction log text for the statement),
+`inputForStatements` and `outputForStatements` (example text for the statement;
+optional `\multitest` first line and `\testcase` lines, same number of cases on
+both sides, checked by `verify` and `push` before upload).
 Accidental duplicates must be fixed. Real source/test pushes run local verification
 and configured checker/validator self-tests automatically before remote writes;
 exact-empty checker cases remain local with an explicit upload warning.

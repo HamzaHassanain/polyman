@@ -849,6 +849,10 @@ async function uploadManualTests(
       if (m.group !== undefined) options.testGroup = m.group;
       if (m.points !== undefined) options.testPoints = m.points;
       if (m.useInStatements) options.testUseInStatements = true;
+      if (m.inputForStatements !== undefined)
+        options.testInputForStatements = m.inputForStatements;
+      if (m.outputForStatements !== undefined)
+        options.testOutputForStatements = m.outputForStatements;
       if (m.interactionLogForStatements !== undefined)
         options.testInteractionLogForStatements = m.interactionLogForStatements;
       await sdk.saveTest(problemId, testset.name, m.index, input, options);

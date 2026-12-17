@@ -1186,6 +1186,37 @@ describe('pulling.ts', () => {
       });
     });
 
+    it('keeps statement example text and reads exact input bytes', async () => {
+      mockSdk.getTests.mockResolvedValue([
+        {
+          index: 1,
+          manual: true,
+          input: 'lossy',
+          inputBase64: Buffer.from('1\n\n\n2\n').toString('base64'),
+          useInStatements: true,
+          inputForStatement: '\\multitest\r\n\\testcase\r\n1',
+          outputForStatement: '\\multitest\n\\testcase\n2',
+        },
+      ]);
+      mockSdk.getScript.mockResolvedValue('');
+      const result = await pulling.downloadTestsetAndBuildGenerationScripts(
+        asSdk(mockSdk),
+        1,
+        'dir',
+        'tests',
+        []
+      );
+      expect(result.testset.manualTests![0]).toMatchObject({
+        inputForStatements: '\\multitest\n\\testcase\n1',
+        outputForStatements: '\\multitest\n\\testcase\n2',
+      });
+      expect(vi.mocked(fs.writeFileSync)).toHaveBeenCalledWith(
+        expect.stringContaining('m-01.in'),
+        '1\n\n\n2\n',
+        'utf-8'
+      );
+    });
+
     it('does not create directories that already exist', async () => {
       vi.mocked(fs.existsSync).mockReturnValue(true);
       mockSdk.getTests.mockResolvedValue([]);

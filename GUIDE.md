@@ -2437,6 +2437,7 @@ is sent), and `remote pull` writes them back. They do not affect local runs.
 | `statements.<lang>` | `showInReview` | `problem.saveStatement` |
 | `statements.<lang>` | `showCautionsAndGrammaticalFixes` | `problem.saveStatement` |
 | manual test | `interactionLogForStatements` | `problem.saveTest` (`testInteractionLogForStatements`), the interaction log text shown in the statement |
+| manual test | `inputForStatements`, `outputForStatements` | `problem.saveTest` (`testInputForStatements`, `testOutputForStatements`), example text for the statement; `\multitest`/`\testcase` markup is checked locally and pulled back as stored |
 
 #### Pruning remote solutions
 

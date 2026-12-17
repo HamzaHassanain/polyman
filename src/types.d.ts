@@ -501,6 +501,8 @@ interface Test {
   index: number;
   manual: boolean;
   input?: string;
+  // Exact input bytes; `input` is a lossy UTF-8 view.
+  inputBase64?: string;
   description?: string;
   useInStatements: boolean;
   scriptLine?: string;
@@ -899,6 +901,9 @@ interface LocalManualTest {
   useInStatements?: boolean;
   // Interaction log text shown in the statement (interactive problems).
   interactionLogForStatements?: string;
+  // Example input/output shown in the statement; may use \multitest/\testcase markup.
+  inputForStatements?: string;
+  outputForStatements?: string;
 }
 
 /**
@@ -1008,7 +1013,7 @@ interface LocalTestset {
  * @property {number} [testPoints] - Points assigned to the test
  * @property {string} [testDescription] - Description of the test
  * @property {boolean} [testUseInStatements] - Whether to use test in statements
- * @property {string} [testInputForStatements] - Input to show in statements
+ * @property {string} [testInputForStatements] - Input to show in statements (may use \multitest/\testcase markup)
  * @property {string} [testOutputForStatements] - Output to show in statements
  * @property {boolean} [verifyInputOutputForStatements] - Verify I/O for statements
  * @example
