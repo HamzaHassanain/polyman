@@ -103,11 +103,7 @@ export function loadCollectionPull(
   if (new Set(problems.map(p => p.problemId)).size !== problems.length)
     invalid('Duplicate Polygon problemId in collection');
   const target = path.resolve(destination);
-  // Check every existing ancestor, including the destination root itself.
-  inside(
-    path.parse(target).root,
-    path.relative(path.parse(target).root, target)
-  );
+  // Symlinks are checked only below the destination the user named.
   for (const problem of problems)
     inside(target, path.relative(root, problem.path));
   return { path: root, destination: target, scope, name, manifests, problems };

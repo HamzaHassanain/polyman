@@ -144,6 +144,11 @@ export function stepCopyTemplateFiles(
     path.resolve(__dirname, '../template'),
     path.resolve(process.cwd(), directory)
   );
+  // npm drops .gitignore from packages, so write it here.
+  fs.writeFileSync(
+    path.resolve(process.cwd(), directory, '.gitignore'),
+    '.polyman/\n'
+  );
   fmt.stepComplete('Template files copied');
 }
 

@@ -48,17 +48,27 @@ export async function verifyLocalBeforePush(
   for (const args of commands) {
     const check = await new Promise<LocalPushVerification['checks'][number]>(
       resolve => {
+        // Own process group so a timeout can kill solutions it started.
+        // execFile forwards `detached` to spawn but its types omit it.
+        const options = {
+          cwd: directory,
+          timeout: 600000,
+          maxBuffer: 16 * 1024 * 1024,
+          encoding: 'utf8' as const,
+          killSignal: 'SIGKILL' as const,
+          detached: process.platform !== 'win32',
+        };
         const child = execFile(
           process.execPath,
           [cli, ...args, '--json'],
-          {
-            cwd: directory,
-            timeout: 600000,
-            maxBuffer: 16 * 1024 * 1024,
-            encoding: 'utf8',
-            killSignal: 'SIGKILL',
-          },
+          options,
           (error, stdout) => {
+            if (error?.killed && child.pid && process.platform !== 'win32')
+              try {
+                process.kill(-child.pid, 'SIGKILL');
+              } catch {
+                /* Group already gone. */
+              }
             let ok = false;
             let step: string | undefined;
             try {

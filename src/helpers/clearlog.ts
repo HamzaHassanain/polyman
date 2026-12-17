@@ -11,8 +11,16 @@ import {
 /** Discover only explicitly registered collections/problems, never arbitrary trees. */
 function logDirectories(target: string): string[] {
   const root = path.resolve(target);
-  inside(path.parse(root).root, path.relative(path.parse(root).root, root));
-  if (path.basename(root) === 'logs') return [root];
+  if (path.basename(root) === 'logs') {
+    const parent = path.dirname(root);
+    if (
+      !['Config.json', 'Group.json', 'Problemset.json'].some(name =>
+        fs.existsSync(path.join(parent, name))
+      )
+    )
+      invalid(`Not a problem, group or problemset logs folder: ${root}`);
+    return [root];
+  }
   const directories: string[] = [];
   const visited = new Set<string>();
   const visit = (directory: string, expected?: string) => {

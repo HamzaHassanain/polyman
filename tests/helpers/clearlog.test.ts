@@ -146,3 +146,22 @@ it('refuses cleanup when a registered source directory is inside another collect
   expect(fs.existsSync(path.join(nested, 'Problemset.json'))).toBe(true);
   expect(fs.existsSync(path.join(root, 'logs/nested/run.json'))).toBe(true);
 });
+it('refuses a bare folder named logs that belongs to no problem', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-clearlog-'));
+  roots.push(root);
+  fs.mkdirSync(path.join(root, 'logs'));
+  fs.writeFileSync(path.join(root, 'logs/keep.txt'), 'x');
+  expect(() => clearLogs(path.join(root, 'logs'))).toThrow(/logs folder/);
+  expect(fs.existsSync(path.join(root, 'logs/keep.txt'))).toBe(true);
+});
+it('accepts a target below a symlinked ancestor', () => {
+  const { root } = fixture();
+  const link = path.join(os.tmpdir(), `pm-link-${process.pid}`);
+  try {
+    fs.symlinkSync(root, link, 'junction');
+  } catch {
+    return;
+  }
+  roots.push(link);
+  expect(clearLogs(link, { dryRun: true }).matchedFiles).toBe(3);
+});

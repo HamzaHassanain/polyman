@@ -205,6 +205,8 @@ function stressIndicesParam(indices?: number[]): { stressIndices?: string } {
 /** Polygon's two PIN failures: missing or wrong PIN, and the hour-long lockout. */
 const PIN_ERROR = /Pin is incorrect|Too many incorrect pin attempts/i;
 
+const REQUEST_TIMEOUT_MS = 5 * 60 * 1000;
+
 /** Matches the start of an HTML error page (gateway timeouts, 502 pages). */
 const HTML_PAGE = /^\s*<(?:!doctype\s+html|html)\b/i;
 
@@ -504,6 +506,8 @@ export class PolygonSDK {
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
         },
+        // renderStatements can take up to 4 minutes; never hang the queue.
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
